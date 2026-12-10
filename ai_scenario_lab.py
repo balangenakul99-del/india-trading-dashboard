@@ -222,7 +222,7 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
         except Exception:
             continue
     if not candidates:
-        raise ValueError("No option contract passed quote freshness, IV and budget checks. Confirm Angel One quotes, market hours and budget.")
+        raise ValueError("No entered option passed quote freshness, IV and budget checks. Verify quote time, expiry, strike, premium and lot size.")
     ranked = pd.DataFrame(candidates).sort_values("Score", ascending=False).reset_index(drop=True)
     best = ranked.iloc[0].to_dict()
     if best["Expected return"] <= 0 or best["Profit probability"] < 0.55:
@@ -232,15 +232,14 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
 
 def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read,
                       instrument_master=None, full_quotes=None):
-    st.subheader("AI Scenario Lab — Option Buyer")
-    st.caption("1,000 simulated index paths → real CE/PE contracts → budget filter → option premium ranges")
-    st.warning("Paper research only. Premium projections use Black–Scholes pricing calibrated to a fresh Angel One LTP and inferred IV, assuming constant IV. This is an approximation, not a guaranteed forecast or fill. No orders are sent.")
+    st.subheader("AI Scenario Lab — Manual Quote Mode")
+    st.caption("1,000 simulated index paths → broker-screen CE/PE premiums → budget filter → option premium ranges")
+    st.warning("Paper research only. Enter option quotes from your broker app. No Angel One connection or NSE scraping is used. Results depend on your entries. Black–Scholes projections assume constant IV and are estimates, not guaranteed forecasts or fills. No orders are sent.")
     c1, c2, c3 = st.columns(3)
     with c1:
         underlying = st.selectbox("Underlying", ["NIFTY", "BANKNIFTY"], key="scenario_underlying")
     with c2:
-        budget = st.number_input("Your maximum option-buying budget (₹)", min_value=100.0,
-                                 max_value=10000000.0, value=10000.0, step=500.0, key="scenario_budget")
+        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 10000000.0, 10000.0, 500.0, key="scenario_budget")
     with c3:
         deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 100, 50, 5, key="scenario_deploy_pct")
     c4, c5 = st.columns(2)
@@ -248,20 +247,42 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         horizon = st.selectbox("Forecast horizon", [6, 12, 18, 24], index=1,
                                format_func=lambda x: f"{x*5} minutes", key="scenario_horizon")
     with c5:
-        expiry_choice = st.selectbox("Option expiry", ["Nearest expiry", "Next expiry"], key="scenario_expiry_choice")
-    st.caption("Budget limits premium outlay. Brokerage, taxes, slippage and an extra reserve are not included; keep spare cash for charges.")
-    ready = bool(st.session_state.get("angel_jwt") and st.session_state.get("angel_api") and st.session_state.get("angel_client"))
-    if not ready:
-        st.error("Connect an Angel One read-only market-data session in F&O Desk → Angel One Live Data. Without actual option quotes, the lab will not invent a contract or buy rate.")
-    if st.button("Generate 1,000 outcomes & find my option", type="primary", key="run_scenario_lab"):
-        if not ready or instrument_master is None or full_quotes is None:
-            st.error("Angel One option market-data connection is unavailable.")
+        expiry_date = st.date_input("Option expiry date",
+            value=pd.Timestamp.now(tz=IST).date() + pd.Timedelta(days=7), key="scenario_expiry_date")
+    st.markdown("#### Enter option quotes from your broker app")
+    st.caption("Enter the latest CE and PE LTPs, strikes, lot size and the time you read the quotes. Leave an unavailable side at ₹0. Both sides use the selected expiry.")
+    q1, q2 = st.columns(2)
+    with q1:
+        st.markdown("**Call option (CE)**")
+        ce_strike = st.number_input("CE strike", min_value=0.0, value=0.0, step=50.0, key="scenario_ce_strike")
+        ce_ltp = st.number_input("CE LTP (₹)", min_value=0.0, value=0.0, step=0.05, key="scenario_ce_ltp")
+    with q2:
+        st.markdown("**Put option (PE)**")
+        pe_strike = st.number_input("PE strike", min_value=0.0, value=0.0, step=50.0, key="scenario_pe_strike")
+        pe_ltp = st.number_input("PE LTP (₹)", min_value=0.0, value=0.0, step=0.05, key="scenario_pe_ltp")
+    q3, q4, q5 = st.columns(3)
+    with q3:
+        lot_size = st.number_input("Units per lot", min_value=1, max_value=100000, value=1, key="scenario_lot_size")
+    with q4:
+        tick_size = st.number_input("Minimum price tick (₹)", min_value=0.01, max_value=10.0, value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
+    with q5:
+        quote_time = st.text_input("Quote time (IST)", value=datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S"),
+            help="Enter the actual time you read the prices, e.g. 11-Dec-2026 10:25:00. Quotes older than 3 minutes are rejected.")
+    st.caption("Budget covers premium only; keep extra funds for brokerage, taxes and slippage. Verify lot size, expiry and timestamp on your broker screen.")
+    if st.button("Generate 1,000 outcomes & rank CE / PE", type="primary", key="run_scenario_lab"):
+        st.session_state.pop("scenario_result", None)
+        symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
+        candles = load_data(symbol, "5d", "5m")
+        if candles.empty:
+            st.error("Yahoo Finance did not return usable 5-minute underlying candles.")
+        elif expiry_date <= pd.Timestamp.now(tz=IST).date():
+            st.error("Choose an option expiry date later than today.")
+        elif (ce_ltp > 0 and ce_strike <= 0) or (pe_ltp > 0 and pe_strike <= 0):
+            st.error("Enter a valid strike for every option side with a premium.")
+        elif ce_ltp <= 0 and pe_ltp <= 0:
+            st.error("Enter at least one valid CE or PE premium.")
         else:
-            symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
-            candles = load_data(symbol, "5d", "5m")
-            if candles.empty:
-                st.error("Yahoo Finance did not return usable 5-minute underlying candles.")
-            else:
+            try:
                 market = market_snapshot()
                 nifty = intraday_behavior("^NSEI")
                 bank = intraday_behavior("^NSEBANK")
@@ -270,39 +291,30 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 status = st.empty()
                 def on_progress(done, total):
                     progress.progress(int(done * 100 / total), text=f"Generating market paths: {done:,} / {total:,}")
-                    status.caption(f"Computed {done:,} of {total:,} historical-return paths.")
-                try:
-                    paths, meta = generate_paths(candles, market, nifty, bank, read, 1000,
-                                                  int(horizon), progress_callback=on_progress)
-                    master = instrument_master()
-                    master = master[master["exch_seg"].astype(str).str.upper().eq("NFO")].copy()
-                    if "tick_size" not in master:
-                        master["tick_size"] = 5
-                    master["tick_size"] = pd.to_numeric(master["tick_size"], errors="coerce").fillna(5)
-                    calls = _option_contracts(master, underlying, "CE", meta["spot"], expiry_choice)
-                    puts = _option_contracts(master, underlying, "PE", meta["spot"], expiry_choice)
-                    contracts = pd.concat([calls, puts], ignore_index=True).drop_duplicates("token").copy()
-                    contracts["token"] = contracts["token"].astype(str)
-                    quotes = full_quotes(contracts["token"].tolist(), st.session_state["angel_api"],
-                                         st.session_state["angel_client"], st.session_state["angel_jwt"])
-                    qdf = pd.DataFrame(quotes)
-                    if qdf.empty or "symbolToken" not in qdf:
-                        raise ValueError("Angel One returned no usable option quote rows.")
-                    qdf["symbolToken"] = qdf["symbolToken"].astype(str)
-                    quoted = contracts.merge(qdf, left_on="token", right_on="symbolToken", how="inner")
-                    ranked, selected = evaluate_option_candidates(paths, meta["spot"], quoted,
-                                                                   int(horizon), float(budget), float(deploy_pct))
-                    st.session_state["scenario_result"] = {
-                        "paths": paths, "meta": meta, "options": ranked, "selected_option": selected,
-                        "underlying": underlying, "horizon": int(horizon), "budget": float(budget),
-                    }
-                    progress.progress(100, text="1,000 / 1,000 paths generated • option ranking complete")
-                    status.success("Simulation and budget-aware option ranking completed.")
-                except Exception as exc:
-                    st.error(f"Option scenario engine stopped safely: {exc}")
+                    status.caption(f"Computed {done:,} of {total:,} paths.")
+                paths, meta = generate_paths(candles, market, nifty, bank, read, 1000,
+                                              int(horizon), progress_callback=on_progress)
+                expiry_text = expiry_date.strftime("%d%b%Y").upper()
+                quote_rows = []
+                for opt_type, strike, ltp in [("CE", ce_strike, ce_ltp), ("PE", pe_strike, pe_ltp)]:
+                    if ltp > 0:
+                        strike_label = int(strike) if float(strike).is_integer() else strike
+                        quote_rows.append({"symbol": f"{underlying}{strike_label}{opt_type}",
+                            "token": f"MANUAL-{opt_type}", "strike_num": float(strike),
+                            "lot_size": int(lot_size), "expiry": expiry_text, "ltp": float(ltp),
+                            "exchFeedTime": quote_time, "tick_size": float(tick_size) * 100.0})
+                ranked, selected = evaluate_option_candidates(paths, meta["spot"], pd.DataFrame(quote_rows),
+                    int(horizon), float(budget), float(deploy_pct))
+                st.session_state["scenario_result"] = {"paths": paths, "meta": meta,
+                    "options": ranked, "selected_option": selected, "underlying": underlying,
+                    "horizon": int(horizon), "budget": float(budget)}
+                progress.progress(100, text="1,000 / 1,000 paths generated • ranking complete")
+                status.success("Simulation and budget-aware option ranking completed.")
+            except Exception as exc:
+                st.error(f"Scenario engine stopped safely: {exc}")
     result = st.session_state.get("scenario_result")
     if not result:
-        st.info("Enter your budget and connect Angel One market data, then generate the 1,000 scenarios.")
+        st.info("Enter at least one current option premium, strike, lot size, expiry and quote time, then generate scenarios.")
         return
     paths, meta = result["paths"], result["meta"]
     st.markdown("#### 1 · Creation of 1,000 market outcomes")
@@ -311,18 +323,17 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     x = list(range(paths.shape[1]))
     for i in range(min(180, len(paths))):
         fig.add_trace(go.Scatter(x=x, y=paths[i], mode="lines",
-                                 line={"width": 1, "color": "rgba(80,150,220,0.13)"},
-                                 showlegend=False, hoverinfo="skip"))
+            line={"width": 1, "color": "rgba(80,150,220,0.13)"}, showlegend=False, hoverinfo="skip"))
     median = np.median(paths, axis=0)
     p10, p90 = np.percentile(paths, [10, 90], axis=0)
     fig.add_trace(go.Scatter(x=x, y=p90, mode="lines", line={"width": 1, "dash": "dot"}, name="90th percentile"))
     fig.add_trace(go.Scatter(x=x, y=p10, mode="lines", line={"width": 1, "dash": "dot"},
-                             name="10th percentile", fill="tonexty", fillcolor="rgba(59,130,246,0.08)"))
+        name="10th percentile", fill="tonexty", fillcolor="rgba(59,130,246,0.08)"))
     fig.add_trace(go.Scatter(x=x, y=median, mode="lines", line={"width": 3}, name="Median path"))
     fig.add_hline(y=meta["spot"], line_dash="dash", annotation_text="Starting index level")
     fig.update_layout(height=420, margin={"l": 8, "r": 8, "t": 25, "b": 8},
-                      xaxis_title="Future 5-minute candle", yaxis_title="Underlying index level",
-                      template="plotly_dark", hovermode="x")
+        xaxis_title="Future 5-minute candle", yaxis_title="Underlying index level",
+        template="plotly_dark", hovermode="x")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
     st.caption(f"Spot {meta['spot']:,.2f} • Historical sample {meta['sample_count']} • 5m volatility {meta['volatility_pct_per_5m']:.3f}% • Candle {meta['last_candle']}")
     st.markdown("#### 2 · Market Research context")
@@ -331,13 +342,13 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.markdown("#### 3 · Option contract ranking")
     options = result["options"]
     table = options[["Option", "Entry LTP", "Suggested limit", "Expiry", "Lot size",
-                     "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
+        "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
     table["Profit probability"] = (table["Profit probability"] * 100).round(1).astype(str) + "%"
     table["Expected return"] = (table["Expected return"] * 100).round(1).astype(str) + "%"
     st.dataframe(table, use_container_width=True, hide_index=True)
     selected = result["selected_option"]
     if selected is None:
-        st.warning("NO TRADE. No affordable option passed the positive expected-return and 55% simulated profitable-close checks.")
+        st.warning("NO TRADE. No entered option passed the positive expected-return and 55% simulated profitable-close checks.")
     else:
         st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
@@ -352,7 +363,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         g.metric("Premium outlay", f"₹{selected['Capital required']:,.2f}")
         h.metric("Budget remaining", f"₹{result['budget']-selected['Capital required']:,.2f}")
         st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • Quote time {selected['Quote time']} • Horizon {result['horizon']*5} minutes")
-        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile of option premium at the horizon. IV is held constant; real IV, spreads and liquidity can change these estimates.")
+        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; real IV, spreads and liquidity can change estimates.")
     st.download_button("Download option candidate ranking", options.to_csv(index=False),
-                       "india_trading_option_candidates.csv", "text/csv")
-    st.caption("A suggested limit is a paper-planning reference, not a guaranteed fill. Premium ranges are model estimates anchored to Angel One quotes. No broker orders are placed.")
+        "india_trading_option_candidates.csv", "text/csv")
+    st.caption("Quotes are manually entered from your broker screen and must be refreshed by you. Suggested limits are paper references, not guaranteed fills. No broker orders are placed.")
