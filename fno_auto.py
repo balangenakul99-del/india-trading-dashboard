@@ -121,13 +121,18 @@ def _metrics(df):
 
 
 def _account_summary(con, cfg):
-    closed = con.execute("SELECT COALESCE(SUM(net_pnl),0) AS pnl, COUNT(*) AS n FROM trades WHERE status='CLOSED'").fetchone()
-    open_rows = con.execute("SELECT * FROM trades WHERE status='OPEN'").fetchall()
+    closed = con.execute("""SELECT COALESCE(SUM(net_pnl),0) AS pnl, COUNT(*) AS n
+        FROM (SELECT net_pnl,status FROM trades UNION ALL SELECT net_pnl,status FROM option_trades)
+        WHERE status='CLOSED'""").fetchone()
+    futures_open = con.execute("SELECT * FROM trades WHERE status='OPEN'").fetchall()
+    option_open = con.execute("SELECT * FROM option_trades WHERE status='OPEN'").fetchall()
     realised = float(closed["pnl"] or 0)
     capital = float(cfg["capital"])
-    margin_used = sum(int(r["lots"]) * float(cfg["margin_per_lot"]) for r in open_rows)
+    futures_margin = sum(int(r["lots"]) * float(cfg["margin_per_lot"]) for r in futures_open)
+    option_premium = sum(int(r["lots"]) * int(r["lot_size"]) * float(r["entry"]) for r in option_open)
     return {"capital": capital, "realised": realised, "balance": capital + realised,
-            "open_count": len(open_rows), "margin_used": margin_used, "closed_count": int(closed["n"])}
+            "open_count": len(futures_open)+len(option_open), "margin_used": futures_margin+option_premium,
+            "closed_count": int(closed["n"])}
 
 
 def _close_trade(con, row, exit_price, reason, cfg, bar_time):
@@ -244,6 +249,9 @@ def reset_ledger():
 
 def train_research_model(trades):
     closed = trades[trades["status"] == "CLOSED"].copy()
+    option_history = get_option_trades()
+    if not option_history.empty:
+        closed = pd.concat([closed, option_history[option_history["status"]=="CLOSED"]], ignore_index=True, sort=False)
     required = ["ema_spread", "atr_pct", "rsi", "net_pnl"]
     if len(closed) < 50 or not all(c in closed for c in required):
         return None, "Collect at least 50 closed paper trades before training. The model will not control trading."
@@ -320,8 +328,10 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             stop_hit = ltp <= float(pos["stop"])
             target_hit = ltp >= float(pos["target"])
             reverse = new_bar and ((pos["option_type"]=="CE" and cross_down) or (pos["option_type"]=="PE" and cross_up))
-            if stop_hit or target_hit or reverse:
-                reason = "Premium stop" if stop_hit else ("Premium target" if target_hit else "Underlying EMA reversal")
+            expiry_day = str(pos["expiry"]) == now.strftime("%d%b%Y").upper()
+            eod_exit = now.time() >= datetime.strptime("15:20","%H:%M").time()
+            if stop_hit or target_hit or reverse or expiry_day or eod_exit:
+                reason = "Premium stop" if stop_hit else ("Premium target" if target_hit else ("Expiry-day square-off" if expiry_day else ("End-of-day square-off" if eod_exit else "Underlying EMA reversal")))
                 units = int(pos["lots"])*int(pos["lot_size"])
                 gross = (ltp-float(pos["entry"]))*units
                 costs = (ltp+float(pos["entry"]))*units*float(cfg["costs_bps"])/10000.0
@@ -417,8 +427,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     cfg = get_config() or cfg
     if not cfg["enabled"]:
         st.info("Engine paused. Save settings with the enable box checked to start automatic paper simulation.")
-    if float(cfg["margin_per_lot"]) <= 0:
-        st.info("Automatic entries are blocked until you enter a realistic margin-per-lot estimate from your broker/exchange.")
+    st.caption("This AI Auto Paper workspace is configured for OPTIONS BUYING only. Futures are not automatically traded here. The margin-per-lot field is retained for the separate futures calculator and is not used by the options engine.")
     st.markdown("#### Automatic option buying")
     st.caption("Bullish EMA cross → buy nearest-ATM CE. Bearish EMA cross → buy nearest-ATM PE. One lot maximum; premium-paid risk only. This first version does not short options or automate multi-leg spreads.")
     angel_ready = bool(st.session_state.get("angel_jwt") and st.session_state.get("angel_api") and st.session_state.get("angel_client"))
@@ -458,11 +467,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
         st.info("No option paper trades recorded yet.")
     selected = st.selectbox("Index underlying to monitor", list(SYMBOLS.keys()), key="auto_fno_symbol")
     candles = load_data(SYMBOLS[selected], "5d", "5m")
-    if cfg["enabled"] and float(cfg["margin_per_lot"]) > 0:
-        status = process_market_bar(selected, candles)
-        st.write(f"**Engine:** {status}")
-    else:
-        st.write("**Engine:** not executing simulated entries.")
+    st.write("**Futures automation:** Disabled — this automated workspace trades options only.")
     with _db() as con:
         summary = _account_summary(con, cfg)
         open_rows = con.execute("SELECT * FROM trades WHERE status='OPEN'").fetchall()
@@ -471,13 +476,13 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     b.metric("Realised P&L", f"₹{summary['realised']:+,.2f}")
     c.metric("Open positions", str(summary["open_count"]))
     d.metric("Margin allocated", f"₹{summary['margin_used']:,.2f}")
-    trades = get_trades()
+    trades = get_option_trades()
     if not trades.empty:
-        st.markdown("#### Paper trade ledger")
+        st.markdown("#### Options paper trade ledger")
         st.dataframe(trades, use_container_width=True, hide_index=True)
-        st.download_button("Download complete F&O paper ledger", trades.to_csv(index=False), "fno_auto_paper_ledger.csv", "text/csv")
+        st.download_button("Download complete F&O options paper ledger", trades.to_csv(index=False), "fno_auto_paper_ledger.csv", "text/csv")
     else:
-        st.info("No paper trades yet. The engine waits for a confirmed EMA crossover and valid risk/margin settings.")
+        st.info("No options paper trades yet. The engine waits for Angel One market-data login and a confirmed underlying EMA crossover.")
     st.markdown("#### Learning lab")
     st.caption("The first phase records trades and outcomes. Model training is an offline research report and does not change live simulation decisions.")
     if st.button("Train / evaluate research model"):
