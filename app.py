@@ -17,7 +17,7 @@ st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wi
 
 st.title("🇮🇳 India Trading Desk")
 st.caption("NSE research • opening-range setups • risk controls • backtesting • paper trading")
-st.warning("Research and simulation only. No broker connection or live order placement. Yahoo Finance data may be delayed, incomplete or rate-limited.")
+st.warning("Research and simulation only. No live order placement. Yahoo Finance data may be delayed, incomplete or rate-limited.")
 
 INDEXES = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -700,7 +700,7 @@ def page_fno():
     render_yahoo_live_quotes()
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
     st.subheader("F&O Desk — Futures and Options")
-    st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No broker connection or live order placement.")
+    st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No live order placement.")
     futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab = st.tabs(
         ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data"])
 
