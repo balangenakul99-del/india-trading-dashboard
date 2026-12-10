@@ -84,10 +84,10 @@ Yahoo/yfinance is not a dependable complete NSE F&O option-chain/OI feed. The ap
 
 The F&O Desk includes an **AI Auto Paper** workspace:
 - Free 5-minute Yahoo Finance index data drives a transparent EMA 9/21 crossover research strategy.
-- The initial automated instrument is an **index-futures price proxy**. It uses the index value as a reference, not a verified futures-contract quote. Options are not auto-traded because Yahoo Finance does not provide a dependable option-premium feed.
-- One simulated position at a time; one lot per signal; entries are blocked unless the user supplies current lot size and an estimated margin per lot.
-- Risk sizing, daily loss stop, estimated costs, stop/target and a downloadable SQLite-backed paper ledger are included.
+- The automated options mode uses Angel One SmartAPI read-only FULL quotes for actual NFO option-contract premiums, with Yahoo Finance 5-minute underlying candles for EMA signals. Yahoo is not used as the option-premium source.
+- Options are BUY-only (bullish signal buys nearest-ATM CE; bearish signal buys nearest-ATM PE), one lot at a time, with premium-funded risk, 30% premium stop, 50% premium target, estimated costs, stale-quote rejection and end-of-day/expiry-day square-off.
+- Risk sizing is capped by the configured risk budget and available virtual balance. The current option engine uses Angel One's current instrument master for strike, expiry, token and lot size.
 - A research-only Random Forest evaluation becomes available after at least 50 closed trades. It is not allowed to control entries.
 - SQLite records persist across ordinary reruns, but Streamlit Community Cloud storage can be reset when the service restarts/redeploys. Download the CSV ledger regularly.
 
-The engine runs only while the F&O Desk workspace is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. The user must verify current exchange lot size and broker margin before enabling the simulation. No broker order-placement endpoints are present in this engine.
+The engine runs only while the F&O Desk workspace is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. An Angel One SmartAPI session is required for option quotes; static IP is required for API order execution, not for the read-only market-data endpoints used here. No broker order-placement endpoints are present in this engine. The Angel One session must be connected in the Angel One Live Data tab before option simulation can run.
