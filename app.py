@@ -29,7 +29,7 @@ def ticker_for(symbol):
         return s
     return s + ".NS"
 
-@st.cache_data(ttl=90, show_spinner=False)
+@st.cache_data(ttl=20, show_spinner=False)
 def load_data(symbol, period="5d", interval="5m"):
     try:
         df = yf.download(ticker_for(symbol), period=period, interval=interval,
@@ -50,6 +50,46 @@ def load_data(symbol, period="5d", interval="5m"):
         return df.sort_index()
     except Exception:
         return pd.DataFrame()
+
+@st.cache_data(ttl=20, show_spinner=False)
+def load_yahoo_intraday(symbol):
+    """Fetch latest available 1-minute Yahoo Finance candles; not guaranteed real-time."""
+    try:
+        df = yf.download(ticker_for(symbol), period="1d", interval="1m",
+                         auto_adjust=True, progress=False, threads=False,
+                         timeout=12, multi_level_index=False)
+        if df is None or df.empty:
+            return pd.DataFrame()
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df.columns = [str(col).title() for col in df.columns]
+        required = ["Open", "High", "Low", "Close", "Volume"]
+        if not all(col in df.columns for col in required):
+            return pd.DataFrame()
+        df = df[required].dropna(subset=["Close"])
+        idx = pd.to_datetime(df.index)
+        if idx.tz is None:
+            idx = idx.tz_localize("UTC")
+        df.index = idx.tz_convert(IST)
+        return df.sort_index()
+    except Exception:
+        return pd.DataFrame()
+
+def render_yahoo_live_quotes():
+    st.markdown("#### Yahoo Finance market snapshot")
+    st.caption("Auto-refresh checks every 30 seconds. Yahoo may update less frequently; this is not an exchange-grade streaming feed.")
+    cols = st.columns(len(INDEXES))
+    for col, name in zip(cols, INDEXES):
+        d = load_yahoo_intraday(name)
+        with col:
+            if d.empty:
+                st.metric(name, "Unavailable")
+            else:
+                latest = float(d["Close"].iloc[-1])
+                previous = float(d["Close"].iloc[-2]) if len(d) > 1 else latest
+                pct = ((latest / previous) - 1) * 100 if previous else 0
+                st.metric(name, f"{latest:,.2f}", f"{pct:+.2f}%")
+                st.caption(d.index[-1].strftime("%d %b, %I:%M:%S %p IST"))
 
 def latest_session(df):
     if df.empty:
@@ -85,22 +125,19 @@ def orb_signal(df, minutes=15):
 def money(x):
     return f"₹{x:,.2f}"
 
+@st.fragment(run_every="30s")
 def page_dashboard():
     st.subheader("Market overview")
-    cols = st.columns(3)
-    for col, name in zip(cols, INDEXES):
-        d = load_data(name, "5d", "1d")
-        with col:
-            st.metric(name, f"{d.Close.iloc[-1]:,.2f}" if not d.empty else "Unavailable",
-                      f"{(d.Close.iloc[-1]/d.Close.iloc[-2]-1)*100:+.2f}%" if len(d) > 1 else None)
+    render_yahoo_live_quotes()
+    st.caption("Source: Yahoo Finance via yfinance. Quote availability and timestamps vary by instrument and are not guaranteed for every request.")
     st.markdown("### Watch a symbol")
     symbol = st.text_input("NSE symbol", "RELIANCE", key="dash_symbol")
-    d = load_data(symbol, "5d", "5m")
+    d = load_yahoo_intraday(symbol)
     if d.empty:
         st.info("No data returned. Check the symbol or try again later.")
     else:
         st.line_chart(d.Close, height=300)
-        st.caption(f"Latest Yahoo Finance candle: {d.index[-1].strftime('%d %b %Y, %I:%M %p IST')}")
+        st.caption(f"Latest available Yahoo Finance 1-minute candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')}. Refresh check: every 30 seconds.")
 
 def page_scanner():
     st.subheader("Opening-range scanner")
@@ -660,6 +697,8 @@ def page_angel_live():
                 st.dataframe(st.session_state["angel_oi"], use_container_width=True, hide_index=True)
 
 def page_fno():
+    render_yahoo_live_quotes()
+    st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
     st.subheader("F&O Desk — Futures and Options")
     st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No broker connection or live order placement.")
     futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab = st.tabs(
