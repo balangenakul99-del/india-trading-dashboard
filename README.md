@@ -90,4 +90,4 @@ The F&O Desk includes an **AI Auto Paper** workspace:
 - A research-only Random Forest evaluation becomes available after at least 50 closed trades. It is not allowed to control entries.
 - SQLite records persist across ordinary reruns, but Streamlit Community Cloud storage can be reset when the service restarts/redeploys. Download the CSV ledger regularly.
 
-The engine runs only while the AI Auto Paper page is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. The user must verify current exchange lot size and broker margin before enabling the simulation. No broker order-placement endpoints are present in this engine.
+The engine runs only while the F&O Desk workspace is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. The user must verify current exchange lot size and broker margin before enabling the simulation. No broker order-placement endpoints are present in this engine.
