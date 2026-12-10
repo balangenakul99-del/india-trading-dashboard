@@ -12,9 +12,12 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 from fno_auto import page_auto_fno
+from ui_theme import apply_theme
 
 IST = ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wide")
+
+apply_theme()
 
 st.title("🇮🇳 India Trading Desk")
 st.caption("NSE research • opening-range setups • risk controls • backtesting • paper trading")
