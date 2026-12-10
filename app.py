@@ -1,4 +1,8 @@
 import math
+import socket
+import uuid
+
+import requests
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
@@ -335,11 +339,295 @@ def black_scholes(spot, strike, days, rate_pct, iv_pct, option_type):
     return {"Theoretical premium": price, "Delta": delta, "Gamma": gamma,
             "Theta/day": theta_daily, "Vega per 1 IV point": vega}
 
+
+ANGEL_BASE = "https://apiconnect.angelone.in"
+ANGEL_MASTER_URL = "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def angel_instrument_master():
+    response = requests.get(ANGEL_MASTER_URL, timeout=45)
+    response.raise_for_status()
+    rows = response.json()
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Angel One instrument master returned no rows.")
+    return pd.DataFrame(rows)
+
+def angel_headers(api_key, client_code=None, jwt=None, feed_token=None):
+    try:
+        public_ip = requests.get("https://api.ipify.org", timeout=5).text.strip()
+    except Exception:
+        public_ip = "127.0.0.1"
+    try:
+        local_ip = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        local_ip = "127.0.0.1"
+    mac = ":".join(f"{(uuid.getnode() >> ele) & 0xff:02x}" for ele in range(40, -1, -8))
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-UserType": "USER",
+        "X-SourceID": "WEB",
+        "X-PrivateKey": api_key,
+        "X-ClientLocalIP": local_ip,
+        "X-ClientPublicIP": public_ip,
+        "X-MACAddress": mac,
+    }
+    if client_code:
+        headers["X-ClientCode"] = client_code
+    if jwt:
+        headers["Authorization"] = f"Bearer {jwt}"
+    if feed_token:
+        headers["X-FeedToken"] = feed_token
+    return headers
+
+def angel_login(api_key, client_code, mpin, totp):
+    url = ANGEL_BASE + "/rest/auth/angelbroking/user/v1/loginByPassword"
+    response = requests.post(
+        url,
+        headers=angel_headers(api_key, client_code),
+        json={"clientcode": client_code, "password": mpin, "totp": totp},
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("status") or not payload.get("data", {}).get("jwtToken"):
+        raise RuntimeError(payload.get("message") or payload.get("errorcode") or "Angel One login failed.")
+    return payload["data"]
+
+def angel_get(path, api_key, client_code, jwt, params=None):
+    allowed = {
+        "/rest/secure/angelbroking/marketData/v1/putCallRatio",
+    }
+    if path not in allowed:
+        raise ValueError("This read-only connection does not permit that endpoint.")
+    response = requests.get(
+        ANGEL_BASE + path,
+        headers=angel_headers(api_key, client_code, jwt),
+        params=params,
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("status"):
+        raise RuntimeError(payload.get("message") or payload.get("errorcode") or "Angel One API returned an error.")
+    return payload.get("data", [])
+
+def angel_post(path, body, api_key, client_code, jwt):
+    allowed = {
+        "/rest/secure/angelbroking/market/v1/quote/",
+        "/rest/secure/angelbroking/marketData/v1/optionGreek",
+        "/rest/secure/angelbroking/marketData/v1/OIBuildup",
+    }
+    if path not in allowed:
+        raise ValueError("This read-only connection does not permit that endpoint.")
+    response = requests.post(
+        ANGEL_BASE + path,
+        headers=angel_headers(api_key, client_code, jwt),
+        json=body,
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("status"):
+        raise RuntimeError(payload.get("message") or payload.get("errorcode") or "Angel One API returned an error.")
+    return payload.get("data", {})
+
+def angel_full_quotes(tokens, api_key, client_code, jwt, batch_size=50):
+    rows = []
+    for offset in range(0, len(tokens), batch_size):
+        batch = [str(t) for t in tokens[offset:offset + batch_size]]
+        result = angel_post(
+            "/rest/secure/angelbroking/market/v1/quote/",
+            {"mode": "FULL", "exchangeTokens": {"NFO": batch}},
+            api_key, client_code, jwt,
+        )
+        rows.extend(result.get("fetched", []))
+        unfetched = result.get("unfetched", [])
+        if unfetched:
+            st.warning(f"{len(unfetched)} instrument quote(s) were not returned by Angel One.")
+    return rows
+
+def page_angel_live():
+    st.markdown("#### Angel One SmartAPI — read-only connection")
+    st.info("This connector calls only login and market-data endpoints. It contains no place-order, modify-order or cancel-order function. Paper trades remain simulated.")
+    saved_api = ""
+    try:
+        saved_api = st.secrets.get("ANGEL_API_KEY", "")
+    except Exception:
+        pass
+    if st.session_state.get("angel_jwt"):
+        st.success("Angel One SmartAPI session is active for this Streamlit session.")
+        st.caption("Authentication tokens are held only in this session's memory and are not written to GitHub or a file.")
+        if st.button("Disconnect Angel One session", key="angel_disconnect"):
+            for key in ["angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time"]:
+                st.session_state.pop(key, None)
+            st.rerun()
+    else:
+        st.caption("Use an Angel One SmartAPI key. You may put only the API key in Streamlit Secrets as ANGEL_API_KEY; enter your client code, MPIN and current TOTP below. Never paste credentials into GitHub or this chat.")
+        with st.form("angel_login_form"):
+            api_key = st.text_input("SmartAPI API key", value=saved_api, type="password")
+            client_code = st.text_input("Angel One client code")
+            mpin = st.text_input("Angel One MPIN", type="password")
+            totp = st.text_input("Current 6-digit TOTP", max_chars=6, type="password")
+            login_clicked = st.form_submit_button("Connect read-only market data")
+        if login_clicked:
+            if not all([api_key.strip(), client_code.strip(), mpin.strip(), totp.strip()]):
+                st.error("Please complete all four fields.")
+            elif not totp.strip().isdigit() or len(totp.strip()) != 6:
+                st.error("TOTP must be the current 6-digit code from your authenticator.")
+            else:
+                try:
+                    with st.spinner("Authenticating with Angel One..."):
+                        session = angel_login(api_key.strip(), client_code.strip(), mpin.strip(), totp.strip())
+                    st.session_state["angel_jwt"] = session["jwtToken"]
+                    st.session_state["angel_feed"] = session.get("feedToken", "")
+                    st.session_state["angel_client"] = client_code.strip()
+                    st.session_state["angel_api"] = api_key.strip()
+                    st.session_state["angel_login_time"] = datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST")
+                    st.success("Connected. Market-data calls are enabled; order placement is not.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Angel One connection failed: {exc}")
+        st.caption("Angel One login requires client code, MPIN and TOTP. The session normally expires by midnight. Streamlit Community Cloud's outbound IP/network may not be accepted by every broker API configuration; if login fails, we'll test locally on your Windows PC rather than weaken security.")
+        return
+
+    api_key = st.session_state["angel_api"]
+    client_code = st.session_state["angel_client"]
+    jwt = st.session_state["angel_jwt"]
+
+    live_tabs = st.tabs(["F&O contracts & expiry", "Option chain snapshot", "PCR & OI buildup"])
+    with live_tabs[0]:
+        if st.button("Refresh Angel One contract master", key="angel_master_refresh"):
+            angel_instrument_master.clear()
+        try:
+            master = angel_instrument_master()
+            fo = master[master["exch_seg"].astype(str).str.lower().isin(["nfo"])].copy()
+            fo["expiry_dt"] = pd.to_datetime(fo["expiry"], format="%d%b%Y", errors="coerce")
+            fo["strike_num"] = pd.to_numeric(fo["strike"], errors="coerce") / 100.0
+            fo["lotsize_num"] = pd.to_numeric(fo["lotsize"], errors="coerce")
+            fo = fo[fo["instrumenttype"].astype(str).str.upper().isin(["OPTIDX", "OPTSTK", "FUTIDX", "FUTSTK"])]
+            fo = fo[fo["expiry_dt"].notna()]
+            st.metric("NFO contracts in master", f"{len(fo):,}")
+            st.caption(f"Master retrieved from Angel One. Generated daily by the broker; its last_price field is not live. Retrieved: {datetime.now(IST).strftime('%d-%b-%Y %H:%M:%S IST')}.")
+            underlyings = sorted(fo["name"].dropna().astype(str).unique().tolist())
+            selected_underlying = st.selectbox("Underlying", underlyings, index=underlyings.index("NIFTY") if "NIFTY" in underlyings else 0, key="angel_underlying")
+            contracts = fo[fo["name"].astype(str) == selected_underlying]
+            expiries = sorted(contracts["expiry_dt"].dropna().dt.date.unique().tolist())
+            if expiries:
+                st.write("**Available expiry dates**")
+                st.dataframe(pd.DataFrame({"Expiry": expiries}), use_container_width=True, hide_index=True)
+            futures = contracts[contracts["instrumenttype"].astype(str).str.upper().isin(["FUTIDX", "FUTSTK"])]
+            if not futures.empty:
+                st.write("**Futures contracts**")
+                st.dataframe(futures[["symbol", "token", "expiry", "lotsize", "tick_size"]].sort_values("expiry"), use_container_width=True, hide_index=True)
+            st.session_state["angel_master_df"] = fo
+        except Exception as exc:
+            st.error(f"Could not load Angel One contract master: {exc}")
+            st.caption("Contract master download may be temporarily unavailable. No stale contract data will be presented as current.")
+    with live_tabs[1]:
+        master = st.session_state.get("angel_master_df")
+        if master is None:
+            st.info("Load the contract master in the first tab, then return here.")
+        else:
+            underlyings = sorted(master["name"].dropna().astype(str).unique().tolist())
+            underlying = st.selectbox("Underlying for option chain", underlyings, index=underlyings.index("NIFTY") if "NIFTY" in underlyings else 0, key="angel_chain_underlying")
+            subset = master[(master["name"].astype(str) == underlying) & master["instrumenttype"].astype(str).str.upper().isin(["OPTIDX", "OPTSTK"])].copy()
+            expiry_values = sorted(subset["expiry_dt"].dropna().dt.date.unique().tolist())
+            if expiry_values:
+                expiry = st.selectbox("Expiry", expiry_values, key="angel_chain_expiry")
+                expiry_contracts = subset[subset["expiry_dt"].dt.date == expiry].copy()
+                strikes = sorted(expiry_contracts["strike_num"].dropna().unique().tolist())
+                if strikes:
+                    center = st.number_input("Center strike (select near ATM)", min_value=float(min(strikes)), max_value=float(max(strikes)), value=float(strikes[len(strikes)//2]), step=float(max(1, strikes[1]-strikes[0])) if len(strikes)>1 else 1.0, key="angel_chain_center")
+                    width = st.selectbox("Strikes each side", [5, 10, 15, 20], index=1, key="angel_chain_width")
+                    nearest = sorted(strikes, key=lambda x: abs(x-center))[:(2*width+1)]
+                    chosen = expiry_contracts[expiry_contracts["strike_num"].isin(nearest)].copy()
+                    if st.button("Fetch live option-chain snapshot", key="angel_fetch_chain"):
+                        try:
+                            quotes = angel_full_quotes(chosen["token"].astype(str).tolist(), api_key, client_code, jwt)
+                            qdf = pd.DataFrame(quotes)
+                            if qdf.empty:
+                                st.warning("Angel One returned no quotes for the selected contracts.")
+                            else:
+                                qdf["symbolToken"] = qdf["symbolToken"].astype(str)
+                                joined = chosen.merge(qdf, left_on="token", right_on="symbolToken", how="left")
+                                joined["option_type"] = joined["symbol"].astype(str).str[-2:]
+                                display = joined[["strike_num", "option_type", "symbol", "lotsize", "ltp", "openInterest", "tradeVolume", "close", "exchangeFeedTime"]].rename(columns={
+                                    "strike_num":"Strike", "option_type":"Type", "symbol":"Trading symbol",
+                                    "lotsize":"Lot size", "ltp":"LTP", "openInterest":"OI",
+                                    "tradeVolume":"Volume", "close":"Previous close", "exchangeFeedTime":"Exchange feed time"
+                                })
+                                st.session_state["angel_last_chain"] = display
+                                st.session_state["angel_last_chain_raw"] = joined
+                        except Exception as exc:
+                            st.error(f"Option-chain snapshot failed: {exc}")
+                    if "angel_last_chain" in st.session_state:
+                        display = st.session_state["angel_last_chain"]
+                        st.dataframe(display.sort_values(["Strike","Type"]), use_container_width=True, hide_index=True)
+                        ce_oi = pd.to_numeric(display.loc[display["Type"]=="CE","OI"], errors="coerce").fillna(0).sum()
+                        pe_oi = pd.to_numeric(display.loc[display["Type"]=="PE","OI"], errors="coerce").fillna(0).sum()
+                        pcr = pe_oi / ce_oi if ce_oi else float("nan")
+                        m1,m2,m3 = st.columns(3)
+                        m1.metric("Displayed Call OI", f"{ce_oi:,.0f}")
+                        m2.metric("Displayed Put OI", f"{pe_oi:,.0f}")
+                        m3.metric("Displayed-range PCR", f"{pcr:.3f}" if math.isfinite(pcr) else "—")
+                        st.download_button("Download live snapshot CSV", display.to_csv(index=False), "angelone_option_chain_snapshot.csv", "text/csv")
+                        st.caption("Snapshot assembled from the daily instrument master plus Angel One FULL quote requests. PCR above covers only the selected strikes, not the whole market. Click Fetch again to refresh; this is not a continuous WebSocket stream.")
+                    st.markdown("##### Angel One IV and Greeks")
+                    greek_expiry = expiry.strftime("%d%b%Y").upper()
+                    if st.button("Fetch broker IV & Greeks", key="angel_fetch_greeks"):
+                        try:
+                            greeks_data = angel_post(
+                                "/rest/secure/angelbroking/marketData/v1/optionGreek",
+                                {"name": underlying, "expirydate": greek_expiry},
+                                api_key, client_code, jwt,
+                            )
+                            gdf = pd.DataFrame(greeks_data)
+                            if not gdf.empty:
+                                st.session_state["angel_greeks"] = gdf
+                            else:
+                                st.warning("Angel One returned no Greeks for this underlying/expiry.")
+                        except Exception as exc:
+                            st.error(f"Greeks request failed: {exc}")
+                    if "angel_greeks" in st.session_state:
+                        st.dataframe(st.session_state["angel_greeks"], use_container_width=True, hide_index=True)
+            else:
+                st.info("No option expiries were found for this underlying in the downloaded master.")
+    with live_tabs[2]:
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if st.button("Fetch broker PCR", key="angel_fetch_pcr"):
+                try:
+                    pcr_rows = angel_get("/rest/secure/angelbroking/marketData/v1/putCallRatio", api_key, client_code, jwt)
+                    st.session_state["angel_pcr"] = pd.DataFrame(pcr_rows)
+                except Exception as exc:
+                    st.error(f"PCR request failed: {exc}")
+            if "angel_pcr" in st.session_state:
+                st.dataframe(st.session_state["angel_pcr"], use_container_width=True, hide_index=True)
+        with col_b:
+            expiry_type = st.selectbox("Expiry bucket", ["NEAR", "NEXT", "FAR"], key="angel_oi_expiry")
+            buildup_type = st.selectbox("OI buildup type", ["Long Built Up", "Short Built Up", "Short Covering", "Long Unwinding"], key="angel_oi_type")
+            if st.button("Fetch OI buildup", key="angel_fetch_oi"):
+                try:
+                    oi_rows = angel_post(
+                        "/rest/secure/angelbroking/marketData/v1/OIBuildup",
+                        {"expirytype": expiry_type, "datatype": buildup_type},
+                        api_key, client_code, jwt,
+                    )
+                    st.session_state["angel_oi"] = pd.DataFrame(oi_rows)
+                except Exception as exc:
+                    st.error(f"OI buildup request failed: {exc}")
+            if "angel_oi" in st.session_state:
+                st.dataframe(st.session_state["angel_oi"], use_container_width=True, hide_index=True)
+
 def page_fno():
     st.subheader("F&O Desk — Futures and Options")
     st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No broker connection or live order placement.")
-    futures_tab, chain_tab, strategy_tab, paper_tab = st.tabs(
-        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book"])
+    futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab = st.tabs(
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data"])
+
+    with angel_tab:
+        page_angel_live()
 
     with futures_tab:
         st.markdown("#### Futures contract calculator")
