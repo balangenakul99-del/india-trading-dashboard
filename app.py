@@ -189,16 +189,15 @@ def page_dashboard():
         m3.metric("Period low", money(low))
         m4.metric("Candles", f"{len(d):,}")
 
-        chart = px.area(
-            d.reset_index(),
-            x=d.index.name or "Datetime",
+        chart_data = d.reset_index()
+        time_column = chart_data.columns[0]
+        chart = px.line(
+            chart_data,
+            x=time_column,
             y="Close",
             title=f"{symbol} · {chart_period} price movement",
         )
-        if d.index.name is None:
-            chart = px.area(d.reset_index(), x="index", y="Close",
-                            title=f"{symbol} · {chart_period} price movement")
-        chart.update_traces(line={"width": 2}, fill="tozeroy", hovertemplate="₹%{y:,.2f}<extra></extra>")
+        chart.update_traces(line={"width": 2}, hovertemplate="₹%{y:,.2f}<extra></extra>")
         chart.update_layout(
             height=390,
             margin={"l": 8, "r": 8, "t": 48, "b": 8},
