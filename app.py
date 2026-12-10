@@ -707,7 +707,7 @@ def page_fno():
         ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "AI Auto Paper"])
 
     with auto_tab:
-        page_auto_fno(load_data)
+        page_auto_fno(load_data, angel_instrument_master, angel_full_quotes)
 
     with angel_tab:
         page_angel_live()
