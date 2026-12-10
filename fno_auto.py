@@ -452,9 +452,11 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
                 angel_master["expiry_dt"] = pd.to_datetime(angel_master["expiry"],format="%d%b%Y",errors="coerce")
                 st.session_state["angel_master_df"] = angel_master
             available = sorted(angel_master.loc[angel_master["instrumenttype"].astype(str).str.upper().eq("OPTIDX"),"name"].dropna().astype(str).unique()) if angel_master is not None else []
+            # Only enable underlyings with an explicit Yahoo 5-minute spot mapping.
+            available = [name for name in available if name in ("NIFTY", "BANKNIFTY")]
             if available:
                 option_underlying = st.selectbox("Index option underlying",available,index=available.index("NIFTY") if "NIFTY" in available else 0,key="auto_option_underlying")
-                option_symbol_map = {"NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","FINNIFTY":"NIFTY_FIN_SERVICE.NS","MIDCPNIFTY":"NIFTY_MID_SELECT.NS"}
+                option_symbol_map = {"NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK"}
                 if option_underlying in option_symbol_map:
                     option_candles = load_data(option_symbol_map[option_underlying],"5d","5m")
                     if cfg["enabled"] and angel_full_quotes:
