@@ -84,7 +84,7 @@ Yahoo/yfinance is not a dependable complete NSE F&O option-chain/OI feed. The ap
 
 The F&O Desk includes an **AI Auto Paper** workspace:
 - Free 5-minute Yahoo Finance index data drives a transparent EMA 9/21 crossover research strategy.
-- The automated options mode uses Angel One SmartAPI read-only FULL quotes for actual NFO option-contract premiums, with Yahoo Finance 5-minute underlying candles for EMA signals. Yahoo is not used as the option-premium source.
+- The automated options mode currently supports NIFTY and BANKNIFTY index options. It uses Angel One SmartAPI read-only FULL quotes for actual NFO option-contract premiums, with Yahoo Finance 5-minute underlying candles for EMA signals. Yahoo is not used as the option-premium source.
 - Options are BUY-only (bullish signal buys nearest-ATM CE; bearish signal buys nearest-ATM PE), one lot at a time, with premium-funded risk, 30% premium stop, 50% premium target, estimated costs, stale-quote rejection and end-of-day/expiry-day square-off.
 - Risk sizing is capped by the configured risk budget and available virtual balance. The current option engine uses Angel One's current instrument master for strike, expiry, token and lot size.
 - A research-only Random Forest evaluation becomes available after at least 50 closed trades. It is not allowed to control entries.
