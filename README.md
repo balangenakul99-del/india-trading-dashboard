@@ -27,6 +27,7 @@ streamlit run app.py
 
 - Dashboard: NIFTY 50, BANK NIFTY and SENSEX overview.
 - Market Scanner: user-supplied NSE watchlist and opening-range status.
+- F&O Desk: futures exposure/risk calculator, editable manual option-chain snapshot, approximate Black–Scholes Greeks, multi-leg option expiry payoff builder, and session-only F&O paper positions.
 - Entry & Exit: opening-range levels and illustrative stop/target.
 - Time Machine: available Yahoo 5-minute history replay and bootstrap summary.
 - Risk Manager: position sizing by capital and risk budget.
@@ -39,6 +40,7 @@ streamlit run app.py
 - Research and simulation only. There is no broker integration and no live order placement.
 - Yahoo Finance data can be delayed, incomplete, rate-limited or unavailable. Intraday history is limited.
 - The scanner checks only symbols entered by the user; it is not a full-market NSE scan.
+- The F&O workspace does not fetch a verified live NSE derivatives feed. Option-chain values, option premiums, lot sizes and futures margin inputs are manually entered. Black–Scholes Greeks are approximate estimates, and the payoff builder models expiry payoff before costs and taxes.
 - The Time Machine uses a simple long-only opening-range breakout model. Bootstrap results resample observed trades and are not independent market observations.
 - Paper-trade records are stored in Streamlit session state and may disappear when the app restarts or sleeps. Download the CSV journal to keep a copy.
 - Alerts are checked on demand; they do not run in the background or send push notifications.
