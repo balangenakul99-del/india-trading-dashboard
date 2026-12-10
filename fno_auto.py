@@ -4,6 +4,7 @@ Prices are Yahoo Finance underlying-index proxies, not exchange futures quotes.
 This module never sends broker orders.
 """
 import json
+from contextlib import contextmanager
 import math
 import sqlite3
 from datetime import datetime
@@ -46,18 +47,31 @@ def _connect():
     return con
 
 
+@contextmanager
+def _db():
+    con = _connect()
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 def _now():
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
 def get_config():
-    with _connect() as con:
+    with _db() as con:
         row = con.execute("SELECT * FROM config WHERE id=1").fetchone()
         return dict(row) if row else None
 
 
 def save_config(capital, lot_size, margin, risk_pct, daily_loss_pct, costs_bps, enabled):
-    with _connect() as con:
+    with _db() as con:
         existing = con.execute("SELECT COUNT(*) AS n FROM trades").fetchone()["n"]
         row = con.execute("SELECT * FROM config WHERE id=1").fetchone()
         if row is None:
@@ -137,7 +151,7 @@ def process_market_bar(symbol, candles):
         return "Automatic paper engine is paused."
     if float(cfg["margin_per_lot"]) <= 0 or int(cfg["lot_size"]) <= 0:
         return "Enter a verified current lot size and estimated margin per lot before enabling."
-    with _connect() as con:
+    with _db() as con:
         last = con.execute("SELECT value FROM meta WHERE key=?", (f"last_bar_{symbol}",)).fetchone()
         if last and last["value"] == bar_time:
             return "No new completed candle; waiting for next 5-minute bar."
@@ -196,12 +210,12 @@ def process_market_bar(symbol, candles):
 
 
 def get_trades():
-    with _connect() as con:
+    with _db() as con:
         return pd.read_sql_query("SELECT * FROM trades ORDER BY id DESC", con)
 
 
 def reset_ledger():
-    with _connect() as con:
+    with _db() as con:
         con.execute("DELETE FROM trades")
         con.execute("DELETE FROM meta")
         con.commit()
@@ -270,7 +284,7 @@ def page_auto_fno(load_data):
         st.write(f"**Engine:** {status}")
     else:
         st.write("**Engine:** not executing simulated entries.")
-    with _connect() as con:
+    with _db() as con:
         summary = _account_summary(con, cfg)
         open_rows = con.execute("SELECT * FROM trades WHERE status='OPEN'").fetchall()
     a,b,c,d = st.columns(4)
