@@ -81,7 +81,7 @@ def load_yahoo_intraday(symbol):
 
 def render_yahoo_live_quotes():
     st.markdown("#### Yahoo Finance market snapshot")
-    st.caption("Auto-refresh checks every 30 seconds. Yahoo may update less frequently; this is not an exchange-grade streaming feed.")
+    st.caption("Screen refreshes every 15 seconds; Yahoo requests are cached for 20 seconds to limit calls. Yahoo may update less frequently and is not a streaming feed.")
     cols = st.columns(len(INDEXES))
     for col, name in zip(cols, INDEXES):
         d = load_yahoo_intraday(name)
@@ -129,7 +129,7 @@ def orb_signal(df, minutes=15):
 def money(x):
     return f"₹{x:,.2f}"
 
-@st.fragment(run_every="30s")
+@st.fragment(run_every="15s")
 def page_dashboard():
     now = datetime.now(IST)
     market_minutes = now.hour * 60 + now.minute
@@ -151,7 +151,7 @@ def page_dashboard():
     with left:
         st.markdown("#### Index monitor")
         render_yahoo_live_quotes()
-        st.caption("Yahoo Finance snapshot • checks every 30 seconds • quotes may be delayed, incomplete or rate-limited.")
+        st.caption("Yahoo Finance snapshot • screen refresh every 15 seconds • data fetch cached for 20 seconds • quotes may be delayed, incomplete or rate-limited.")
     with right:
         st.markdown("#### Session monitor")
         status = "Within regular trading hours" if in_session else "Outside regular trading hours"
@@ -774,7 +774,7 @@ def page_angel_live():
             if "angel_oi" in st.session_state:
                 st.dataframe(st.session_state["angel_oi"], use_container_width=True, hide_index=True)
 
-@st.fragment(run_every="30s")
+@st.fragment(run_every="15s")
 def page_fno():
     render_yahoo_live_quotes()
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
