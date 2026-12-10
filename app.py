@@ -696,6 +696,7 @@ def page_angel_live():
             if "angel_oi" in st.session_state:
                 st.dataframe(st.session_state["angel_oi"], use_container_width=True, hide_index=True)
 
+@st.fragment(run_every="30s")
 def page_fno():
     render_yahoo_live_quotes()
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
