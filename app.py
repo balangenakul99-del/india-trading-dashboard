@@ -407,20 +407,146 @@ def page_alerts():
             st.success("Condition met.") if hit else st.info("Condition not met.")
     st.caption("This checks only when you press the button. It does not run continuously or send push notifications.")
 
+@st.cache_data(ttl=300, show_spinner=False)
+def research_market_snapshot():
+    """Five-minute cached Yahoo daily candles; indicative, not exchange streaming."""
+    instruments = {
+        "NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN",
+        "NIFTY IT": "^CNXIT", "NIFTY AUTO": "^CNXAUTO", "NIFTY PHARMA": "^CNXPHARMA",
+        "NIFTY FMCG": "^CNXFMCG", "NIFTY METAL": "^CNXMETAL", "NIFTY REALTY": "^CNXREALTY",
+        "NIFTY ENERGY": "^CNXENERGY",
+    }
+    rows = []
+    for name, ticker in instruments.items():
+        try:
+            data = yf.download(ticker, period="5d", interval="1d", auto_adjust=True,
+                               progress=False, threads=False, timeout=10,
+                               multi_level_index=False)
+            if data is None or data.empty or "Close" not in data.columns:
+                continue
+            close = pd.to_numeric(data["Close"], errors="coerce").dropna()
+            if close.empty:
+                continue
+            latest = float(close.iloc[-1])
+            previous = float(close.iloc[-2]) if len(close) > 1 else latest
+            rows.append({"Instrument": name, "Latest": latest,
+                         "Change %": ((latest / previous) - 1) * 100 if previous else 0.0,
+                         "Candle date": pd.Timestamp(close.index[-1]).strftime("%d %b %Y")})
+        except Exception:
+            continue
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def research_news_feed(symbol_query=""):
+    """Read public RSS headlines; cache briefly and retain source links/timestamps."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    from urllib.parse import quote_plus
+
+    feeds = [
+        ("NSE Corporate Announcements", "https://archives.nseindia.com/content/RSS/Online_announcements.xml"),
+        ("RBI Press Releases", "https://rbi.org.in/pressreleases_rss.xml"),
+        ("SEBI Updates", "https://www.sebi.gov.in/sebirss.xml"),
+        ("Google News · India Markets",
+         "https://news.google.com/rss/search?q=" + quote_plus((symbol_query + " India stock market") if symbol_query else "India stock market Nifty Sensex") + "&hl=en-IN&gl=IN&ceid=IN:en"),
+    ]
+    items = []
+    for source, url in feeds:
+        try:
+            response = requests.get(url, headers={"User-Agent": "IndiaTradingDesk/1.0 (personal market research)"},
+                                    timeout=12)
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            for node in root.findall(".//item")[:30]:
+                title = (node.findtext("title") or "").strip()
+                link = (node.findtext("link") or "").strip()
+                description = (node.findtext("description") or "").strip()
+                pub_date = (node.findtext("pubDate") or "").strip()
+                if not title or not link:
+                    continue
+                try:
+                    published = parsedate_to_datetime(pub_date).astimezone(IST) if pub_date else None
+                    published_text = published.strftime("%d %b %Y, %I:%M %p IST") if published else "Publisher timestamp unavailable"
+                except Exception:
+                    published_text = pub_date or "Publisher timestamp unavailable"
+                text = title.lower()
+                bullish_terms = ("beats estimates", "profit rises", "record profit", "buyback", "upgrade", "wins order", "inflow", "surge")
+                bearish_terms = ("misses estimates", "loss widens", "downgrade", "default", "fraud", "probe", "outflow", "crash")
+                bull = sum(term in text for term in bullish_terms)
+                bear = sum(term in text for term in bearish_terms)
+                tone = "Headline tone: positive words" if bull > bear else ("Headline tone: negative words" if bear > bull else "Headline tone: mixed / neutral")
+                items.append({"Source": source, "Title": title, "Link": link,
+                              "Published": published_text, "Tone": tone})
+        except Exception:
+            continue
+    unique = {}
+    for item in items:
+        unique[item["Link"]] = item
+    return sorted(unique.values(), key=lambda x: x["Published"], reverse=True)
+
+
+@st.fragment(run_every="5m")
 def page_research():
-    st.subheader("Market research workspace")
-    st.write("Use this checklist to structure a market or stock thesis. This page does not claim to provide an automated live news feed.")
-    symbol = st.text_input("Index / sector / stock", "NIFTY 50", key="research_symbol")
+    st.subheader("AI Market Intelligence Centre")
+    st.caption("Free-source research dashboard • automatically refreshes about every 5 minutes while this page is open.")
+    st.warning("Research only. Yahoo prices can be delayed or incomplete. Headline tone is a simple keyword label, not AI analysis, investment advice or a trading signal.")
+
+    symbol = st.text_input("Stock / index to research", "NIFTY 50", key="research_symbol").strip().upper()
+    refresh_col, info_col = st.columns([1, 3])
+    with refresh_col:
+        refresh_now = st.button("Refresh intelligence", type="primary", key="research_refresh")
+    if refresh_now:
+        research_market_snapshot.clear()
+        research_news_feed.clear()
+        st.rerun()
+
+    st.markdown("#### Market pulse")
+    market = research_market_snapshot()
+    if market.empty:
+        st.info("Yahoo market snapshot is unavailable right now. Try refreshing later.")
+    else:
+        index_rows = market[market["Instrument"].isin(["NIFTY 50", "BANK NIFTY", "SENSEX"])]
+        cols = st.columns(max(1, len(index_rows)))
+        for col, (_, row) in zip(cols, index_rows.iterrows()):
+            col.metric(str(row["Instrument"]), f"{row['Latest']:,.2f}", f"{row['Change %']:+.2f}%")
+            col.caption("Yahoo daily candle: " + str(row["Candle date"]))
+        st.markdown("#### Sector performance")
+        sectors = market[~market["Instrument"].isin(["NIFTY 50", "BANK NIFTY", "SENSEX"])].copy()
+        if not sectors.empty:
+            sectors = sectors.sort_values("Change %", ascending=False)
+            st.dataframe(sectors, use_container_width=True, hide_index=True,
+                         column_config={"Latest": st.column_config.NumberColumn(format="%.2f"),
+                                        "Change %": st.column_config.NumberColumn(format="%.2f%%")})
+        else:
+            st.caption("Sector index data is currently unavailable.")
+
+    st.divider()
+    st.markdown("#### Live headline desk")
+    st.caption("RSS feeds are checked on a five-minute cache. Publisher timestamps are shown where supplied; delayed feeds remain delayed.")
+    headlines = research_news_feed(symbol if symbol and symbol != "NIFTY 50" else "")
+    if headlines:
+        for item in headlines[:25]:
+            with st.container(border=True):
+                st.markdown(f"**{item['Title']}**")
+                st.caption(f"{item['Source']} • {item['Published']} • {item['Tone']}")
+                st.markdown(f"[Open original source]({item['Link']})")
+    else:
+        st.info("No RSS headlines could be retrieved. The feeds may be temporarily unavailable from the hosting server.")
+
+    st.divider()
     st.markdown("#### Research checklist")
-    for item in ["What moved price today? Separate confirmed facts from commentary.",
-                 "Check Nifty/Sensex breadth and sector participation.",
-                 "Review FII/DII flows, USD/INR, crude oil and global cues where relevant.",
-                 "Check RBI, government, regulatory and company announcements.",
-                 "List bullish and bearish scenarios with evidence and invalidation levels.",
-                 "Record source links and publication dates. Avoid treating a scenario as a prediction."]:
+    checklist = ["What moved price today? Separate confirmed facts from commentary.",
+                 "Check index breadth and sector participation.",
+                 "Verify FII/DII figures from an official dated source before using them.",
+                 "Check RBI, SEBI, NSE and company announcements.",
+                 "Write bullish and bearish scenarios with evidence and invalidation levels.",
+                 "Record source links and publication dates; do not treat a scenario as a prediction."]
+    for item in checklist:
         st.checkbox(item, key="research_" + str(abs(hash(item))))
     notes = st.text_area("Thesis notes", height=160, placeholder=f"Research notes for {symbol}…")
     st.download_button("Download notes", notes, "research_notes.txt", "text/plain")
+    st.caption("Not included yet: verified FII/DII daily flow figures or automatic option-chain/OI analytics. These need dependable structured sources; this page deliberately does not invent them.")
 
 
 def normal_cdf(x):
