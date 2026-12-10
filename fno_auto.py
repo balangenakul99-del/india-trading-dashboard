@@ -143,7 +143,18 @@ def process_market_bar(symbol, candles):
     # Yahoo's final candle may still be forming; use the previous completed candle.
     bar = m.iloc[-2]
     previous = m.iloc[-3]
-    bar_time = str(m.index[-2])
+    bar_stamp = pd.Timestamp(m.index[-2])
+    if bar_stamp.tzinfo is None:
+        bar_stamp = bar_stamp.tz_localize(IST)
+    else:
+        bar_stamp = bar_stamp.tz_convert(IST)
+    now_stamp = pd.Timestamp.now(tz=IST)
+    # Fail closed: never simulate from stale data or outside regular NSE hours.
+    if now_stamp.weekday() >= 5 or not (datetime.strptime("09:15", "%H:%M").time() <= now_stamp.time() <= datetime.strptime("15:30", "%H:%M").time()):
+        return "Outside regular NSE hours; automatic entries are paused."
+    if (now_stamp - bar_stamp).total_seconds() > 15 * 60:
+        return "Yahoo 5-minute data is stale; automatic entries are paused."
+    bar_time = str(bar_stamp)
     cfg = get_config()
     if not cfg:
         return "Set up the paper account first."
