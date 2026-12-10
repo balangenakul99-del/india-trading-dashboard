@@ -266,8 +266,8 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     with q4:
         tick_size = st.number_input("Minimum price tick (₹)", min_value=0.01, max_value=10.0, value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
     with q5:
-        quote_time = st.text_input("Quote time (IST)", value=datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S"),
-            help="Enter the actual time you read the prices, e.g. 11-Dec-2026 10:25:00. Quotes older than 3 minutes are rejected.")
+        quote_time = st.text_input("Quote time (IST)", value="", placeholder="11-Dec-2026 10:25:00",
+            help="Required: enter the actual broker quote timestamp. Quotes older than 3 minutes are rejected.")
     st.caption("Budget covers premium only; keep extra funds for brokerage, taxes and slippage. Verify lot size, expiry and timestamp on your broker screen.")
     if st.button("Generate 1,000 outcomes & rank CE / PE", type="primary", key="run_scenario_lab"):
         st.session_state.pop("scenario_result", None)
