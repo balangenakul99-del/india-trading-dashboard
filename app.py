@@ -303,9 +303,207 @@ def page_research():
     notes = st.text_area("Thesis notes", height=160, placeholder=f"Research notes for {symbol}…")
     st.download_button("Download notes", notes, "research_notes.txt", "text/plain")
 
+
+def normal_cdf(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+def black_scholes(spot, strike, days, rate_pct, iv_pct, option_type):
+    """European Black-Scholes estimate; assumes no dividends."""
+    if spot <= 0 or strike <= 0 or days <= 0 or iv_pct <= 0:
+        return None
+    t = days / 365.0
+    r = rate_pct / 100.0
+    sigma = iv_pct / 100.0
+    root_t = math.sqrt(t)
+    d1 = (math.log(spot / strike) + (r + 0.5 * sigma * sigma) * t) / (sigma * root_t)
+    d2 = d1 - sigma * root_t
+    pdf = math.exp(-0.5 * d1 * d1) / math.sqrt(2.0 * math.pi)
+    if option_type == "CE":
+        price = spot * normal_cdf(d1) - strike * math.exp(-r * t) * normal_cdf(d2)
+        delta = normal_cdf(d1)
+    else:
+        price = strike * math.exp(-r * t) * normal_cdf(-d2) - spot * normal_cdf(-d1)
+        delta = normal_cdf(d1) - 1.0
+    gamma = pdf / (spot * sigma * root_t)
+    vega = spot * pdf * root_t / 100.0
+    theta_annual = -(spot * pdf * sigma) / (2 * root_t)
+    if option_type == "CE":
+        theta_annual -= r * strike * math.exp(-r * t) * normal_cdf(d2)
+    else:
+        theta_annual += r * strike * math.exp(-r * t) * normal_cdf(-d2)
+    theta_daily = theta_annual / 365.0
+    return {"Theoretical premium": price, "Delta": delta, "Gamma": gamma,
+            "Theta/day": theta_daily, "Vega per 1 IV point": vega}
+
+def page_fno():
+    st.subheader("F&O Desk — Futures and Options")
+    st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No broker connection or live order placement.")
+    futures_tab, chain_tab, strategy_tab, paper_tab = st.tabs(
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book"])
+
+    with futures_tab:
+        st.markdown("#### Futures contract calculator")
+        f1, f2, f3 = st.columns(3)
+        with f1:
+            fut_symbol = st.text_input("Underlying / contract", "NIFTY", key="fno_fut_symbol").upper()
+            fut_side = st.selectbox("Position", ["LONG", "SHORT"], key="fno_fut_side")
+            fut_lots = st.number_input("Number of lots", 1, 1000, 1, key="fno_fut_lots")
+        with f2:
+            fut_entry = st.number_input("Entry price", min_value=0.0, value=25000.0, step=0.05, key="fno_fut_entry")
+            fut_now = st.number_input("Current / exit mark", min_value=0.0, value=25000.0, step=0.05, key="fno_fut_now")
+            fut_lot = st.number_input("Units per lot", min_value=1, value=65, step=1, key="fno_fut_lot")
+        with f3:
+            fut_stop = st.number_input("Stop price", min_value=0.0, value=24900.0, step=0.05, key="fno_fut_stop")
+            fut_target = st.number_input("Target price", min_value=0.0, value=25200.0, step=0.05, key="fno_fut_target")
+            margin_lot = st.number_input("Estimated margin per lot (₹)", min_value=0.0, value=0.0, step=1000.0, key="fno_margin_lot")
+        units = int(fut_lots * fut_lot)
+        direction = 1 if fut_side == "LONG" else -1
+        pnl = (fut_now - fut_entry) * units * direction
+        risk = abs(fut_entry - fut_stop) * units
+        reward = abs(fut_target - fut_entry) * units
+        a, b, c, d = st.columns(4)
+        a.metric("Position units", f"{units:,}")
+        b.metric("Unrealised P&L", money(pnl), help="Before brokerage, taxes and slippage.")
+        c.metric("Loss at stop", money(risk))
+        d.metric("Reward / risk", f"{reward / risk:.2f}R" if risk > 0 else "—")
+        st.write(f"**Notional exposure:** {money(fut_entry * units)}")
+        st.write(f"**User-entered margin estimate:** {money(margin_lot * fut_lots)}")
+        st.caption("Lot size and margin are editable because exchange contract specifications and broker margin requirements change. Verify the current contract lot size, expiry, tick size and margin with the exchange/broker before relying on this calculation.")
+
+    with chain_tab:
+        st.markdown("#### Manual option-chain snapshot")
+        st.caption("Enter or paste values from a trusted source. This table does not fetch an NSE option chain.")
+        chain_seed = pd.DataFrame([
+            {"Strike": 25000.0, "CE LTP": 0.0, "CE OI": 0, "CE OI change": 0, "PE LTP": 0.0, "PE OI": 0, "PE OI change": 0},
+            {"Strike": 25100.0, "CE LTP": 0.0, "CE OI": 0, "CE OI change": 0, "PE LTP": 0.0, "PE OI": 0, "PE OI change": 0},
+            {"Strike": 25200.0, "CE LTP": 0.0, "CE OI": 0, "CE OI change": 0, "PE LTP": 0.0, "PE OI": 0, "PE OI change": 0},
+        ])
+        chain = st.data_editor(chain_seed, num_rows="dynamic", use_container_width=True, key="fno_chain_editor")
+        if not chain.empty and {"CE OI", "PE OI"}.issubset(chain.columns):
+            ce_oi = pd.to_numeric(chain["CE OI"], errors="coerce").fillna(0).sum()
+            pe_oi = pd.to_numeric(chain["PE OI"], errors="coerce").fillna(0).sum()
+            pcr = pe_oi / ce_oi if ce_oi else float("nan")
+            x, y, z = st.columns(3)
+            x.metric("Total Call OI", f"{ce_oi:,.0f}")
+            y.metric("Total Put OI", f"{pe_oi:,.0f}")
+            z.metric("Put / Call OI ratio", f"{pcr:.3f}" if math.isfinite(pcr) else "—")
+            st.download_button("Download entered option chain", chain.to_csv(index=False), "manual_option_chain.csv", "text/csv")
+        st.markdown("#### Theoretical option value and Greeks")
+        g1, g2, g3 = st.columns(3)
+        with g1:
+            greek_spot = st.number_input("Underlying spot", min_value=0.01, value=25000.0, key="fno_greek_spot")
+            greek_strike = st.number_input("Option strike", min_value=0.01, value=25000.0, key="fno_greek_strike")
+        with g2:
+            greek_days = st.number_input("Days to expiry", min_value=1, max_value=730, value=7, key="fno_greek_days")
+            greek_iv = st.number_input("Implied volatility (%)", min_value=0.1, max_value=500.0, value=15.0, key="fno_greek_iv")
+        with g3:
+            greek_type = st.selectbox("Option type", ["CE", "PE"], key="fno_greek_type")
+            greek_rate = st.number_input("Risk-free rate (%)", min_value=0.0, max_value=30.0, value=6.5, key="fno_greek_rate")
+        greeks = black_scholes(greek_spot, greek_strike, int(greek_days), greek_rate, greek_iv, greek_type)
+        if greeks:
+            gx = st.columns(5)
+            for col, (label, value) in zip(gx, greeks.items()):
+                col.metric(label, f"{value:.4f}")
+        st.caption("Greeks are approximate European Black–Scholes estimates, assuming no dividends and constant volatility/rate. They are not exchange-published Greeks and may differ materially for Indian index options, especially near expiry.")
+
+    with strategy_tab:
+        st.markdown("#### Multi-leg expiry payoff builder")
+        st.caption("Add one row per option leg. Premiums and lot sizes must be entered by you. Payoff is at expiry and excludes costs, taxes, margin and early-exercise/settlement effects.")
+        if "fno_legs" not in st.session_state:
+            st.session_state.fno_legs = pd.DataFrame([
+                {"Action": "BUY", "Type": "CE", "Strike": 25000.0, "Premium": 100.0, "Lots": 1, "Lot size": 65}
+            ])
+        legs = st.data_editor(
+            st.session_state.fno_legs,
+            num_rows="dynamic",
+            use_container_width=True,
+            key="fno_legs_editor",
+            column_config={
+                "Action": st.column_config.SelectboxColumn("Action", options=["BUY", "SELL"]),
+                "Type": st.column_config.SelectboxColumn("Type", options=["CE", "PE"]),
+                "Strike": st.column_config.NumberColumn("Strike", min_value=0.01),
+                "Premium": st.column_config.NumberColumn("Premium", min_value=0.0),
+                "Lots": st.column_config.NumberColumn("Lots", min_value=1, step=1),
+                "Lot size": st.column_config.NumberColumn("Lot size", min_value=1, step=1),
+            },
+        )
+        st.session_state.fno_legs = legs
+        valid = not legs.empty and all(c in legs.columns for c in ["Action", "Type", "Strike", "Premium", "Lots", "Lot size"])
+        if valid:
+            numeric = legs[["Strike", "Premium", "Lots", "Lot size"]].apply(pd.to_numeric, errors="coerce")
+            valid = numeric.notna().all().all() and (numeric[["Strike", "Lot size"]] > 0).all().all() and (numeric["Premium"] >= 0).all() and (numeric["Lots"] >= 1).all()
+        if valid:
+            low = max(0.0, float(numeric["Strike"].min()) * 0.7)
+            high = float(numeric["Strike"].max()) * 1.3
+            spot_grid = np.linspace(low, high, 301)
+            total = np.zeros_like(spot_grid)
+            for idx, leg in legs.iterrows():
+                strike = float(leg["Strike"])
+                premium = float(leg["Premium"])
+                multiplier = int(leg["Lots"]) * int(leg["Lot size"])
+                sign = 1 if leg["Action"] == "BUY" else -1
+                intrinsic = np.maximum(spot_grid - strike, 0) if leg["Type"] == "CE" else np.maximum(strike - spot_grid, 0)
+                total += sign * (intrinsic - premium) * multiplier
+            payoff = pd.DataFrame({"Underlying at expiry": spot_grid, "Net P&L (₹)": total})
+            st.line_chart(payoff.set_index("Underlying at expiry"), height=300)
+            st.metric("Best payoff in displayed range", money(float(total.max())))
+            st.metric("Worst payoff in displayed range", money(float(total.min())))
+            breakevens = []
+            for i in range(len(total) - 1):
+                if total[i] == 0:
+                    breakevens.append(spot_grid[i])
+                elif total[i] * total[i + 1] < 0:
+                    be = spot_grid[i] - total[i] * (spot_grid[i + 1] - spot_grid[i]) / (total[i + 1] - total[i])
+                    breakevens.append(be)
+            st.write("**Approximate breakeven(s) in displayed range:** " + (", ".join(f"{x:,.2f}" for x in breakevens) if breakevens else "None found in this range"))
+            st.download_button("Download payoff curve", payoff.to_csv(index=False), "fno_strategy_payoff.csv", "text/csv")
+        else:
+            st.info("Enter valid values in the strategy legs table to calculate expiry payoff.")
+
+    with paper_tab:
+        st.markdown("#### F&O paper positions")
+        st.caption("Session-only simulation. Download your journal regularly; hosted session data may be lost on restart or sleep.")
+        if "fno_paper" not in st.session_state:
+            st.session_state.fno_paper = []
+        with st.form("fno_paper_form"):
+            p1, p2, p3 = st.columns(3)
+            with p1:
+                paper_symbol = st.text_input("Underlying / symbol", "NIFTY").upper()
+                paper_instrument = st.selectbox("Instrument", ["FUT", "CE", "PE"])
+                paper_side = st.selectbox("Position side", ["BUY", "SELL"])
+            with p2:
+                paper_strike = st.number_input("Strike (options; 0 for futures)", min_value=0.0, value=25000.0)
+                paper_entry = st.number_input("Entry premium / price", min_value=0.0, value=100.0)
+                paper_mark = st.number_input("Current mark", min_value=0.0, value=100.0)
+            with p3:
+                paper_lot = st.number_input("Lot size", min_value=1, value=65)
+                paper_lots = st.number_input("Lots", min_value=1, value=1)
+                paper_expiry = st.text_input("Expiry (optional)", "")
+            save_position = st.form_submit_button("Add F&O paper position")
+        if save_position:
+            if paper_instrument == "FUT" and paper_strike != 0:
+                st.warning("For a futures position, set strike to 0.")
+            else:
+                signed = 1 if paper_side == "BUY" else -1
+                units_p = int(paper_lot * paper_lots)
+                st.session_state.fno_paper.append({
+                    "Symbol": paper_symbol, "Instrument": paper_instrument, "Side": paper_side,
+                    "Strike": paper_strike if paper_instrument != "FUT" else None,
+                    "Expiry": paper_expiry, "Entry": paper_entry, "Mark": paper_mark,
+                    "Lot size": int(paper_lot), "Lots": int(paper_lots),
+                    "Unrealised P&L": (paper_mark - paper_entry) * units_p * signed,
+                })
+                st.success("F&O paper position saved in this session.")
+        if st.session_state.fno_paper:
+            book = pd.DataFrame(st.session_state.fno_paper)
+            st.dataframe(book, use_container_width=True, hide_index=True)
+            st.metric("Total marked P&L", money(float(book["Unrealised P&L"].sum())))
+            st.download_button("Download F&O paper journal", book.to_csv(index=False), "fno_paper_journal.csv", "text/csv")
+
 PAGES = {
     "Dashboard": page_dashboard,
     "Market Scanner": page_scanner,
+    "F&O Desk": page_fno,
     "Entry & Exit": page_entry_exit,
     "Time Machine": page_time_machine,
     "Risk Manager": page_risk,
