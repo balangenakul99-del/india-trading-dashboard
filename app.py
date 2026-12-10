@@ -526,7 +526,7 @@ def page_angel_live():
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Angel One connection failed: {exc}")
-        st.caption("Angel One login requires client code, MPIN and TOTP. The session normally expires by midnight. Streamlit Community Cloud's outbound IP/network may not be accepted by every broker API configuration; if login fails, we'll test locally on your Windows PC rather than weaken security.")
+        st.caption("Angel One login requires client code, MPIN and TOTP. The session normally expires by midnight. Static IP is required for SmartAPI order execution, not for the read-only market-data endpoints used here. If Cloud login/network access fails, we'll diagnose the read-only connection; no order API will be enabled.")
         return
 
     api_key = st.session_state["angel_api"]
