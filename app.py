@@ -415,6 +415,7 @@ def research_market_snapshot():
         "NIFTY IT": "^CNXIT", "NIFTY AUTO": "^CNXAUTO", "NIFTY PHARMA": "^CNXPHARMA",
         "NIFTY FMCG": "^CNXFMCG", "NIFTY METAL": "^CNXMETAL", "NIFTY REALTY": "^CNXREALTY",
         "NIFTY ENERGY": "^CNXENERGY",
+        "INDIA VIX": "^INDIAVIX",
     }
     rows = []
     for name, ticker in instruments.items():
