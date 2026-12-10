@@ -131,17 +131,92 @@ def money(x):
 
 @st.fragment(run_every="30s")
 def page_dashboard():
-    st.subheader("Market overview")
-    render_yahoo_live_quotes()
-    st.caption("Source: Yahoo Finance via yfinance. Quote availability and timestamps vary by instrument and are not guaranteed for every request.")
-    st.markdown("### Watch a symbol")
-    symbol = st.text_input("NSE symbol", "RELIANCE", key="dash_symbol")
-    d = load_yahoo_intraday(symbol)
+    now = datetime.now(IST)
+    market_minutes = now.hour * 60 + now.minute
+    weekday = now.weekday() < 5
+    in_session = weekday and (9 * 60 + 15 <= market_minutes <= 15 * 60 + 30)
+
+    st.markdown(
+        """
+        <div class="dashboard-hero">
+          <div class="dashboard-kicker">INDIA MARKETS / LIVE WORKSPACE</div>
+          <div class="dashboard-heading">Market overview</div>
+          <div class="dashboard-subtitle">A focused view of index direction, watchlist activity and market-data freshness.</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    left, right = st.columns([1.7, 1], gap="large")
+    with left:
+        st.markdown("#### Index monitor")
+        render_yahoo_live_quotes()
+        st.caption("Yahoo Finance snapshot • checks every 30 seconds • quotes may be delayed, incomplete or rate-limited.")
+    with right:
+        st.markdown("#### Session monitor")
+        status = "Within regular trading hours" if in_session else "Outside regular trading hours"
+        st.metric("NSE session estimate", "IN SESSION" if in_session else "OFF SESSION")
+        st.caption(status + " • Weekday/time check only; exchange holidays are not checked.")
+        st.metric("India time", now.strftime("%I:%M:%S %p"))
+        st.caption(now.strftime("%A, %d %B %Y") + " • IST")
+
+    st.divider()
+    st.markdown("#### Watchlist chart")
+    controls = st.columns([1.2, 1, 2])
+    with controls[0]:
+        symbol = st.text_input("NSE symbol", "RELIANCE", key="dash_symbol").strip().upper()
+    with controls[1]:
+        chart_period = st.selectbox("View", ["1 day", "5 days"], index=0, key="dash_period")
+    with controls[2]:
+        st.caption("Indicative market data from Yahoo Finance. Not an exchange-grade streaming feed.")
+
+    period = "1d" if chart_period == "1 day" else "5d"
+    interval = "1m" if period == "1d" else "5m"
+    d = load_data(symbol, period, interval) if symbol else pd.DataFrame()
+
     if d.empty:
-        st.info("No data returned. Check the symbol or try again later.")
+        st.info("No chart data is available for this symbol right now. Check the NSE symbol or try again later.")
     else:
-        st.line_chart(d.Close, height=300)
-        st.caption(f"Latest available Yahoo Finance 1-minute candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')}. Refresh check: every 30 seconds.")
+        latest = float(d["Close"].iloc[-1])
+        first = float(d["Close"].iloc[0])
+        change = latest - first
+        change_pct = (change / first * 100) if first else 0.0
+        high = float(d["High"].max())
+        low = float(d["Low"].min())
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Latest close", money(latest), f"{change:+.2f} ({change_pct:+.2f}%)")
+        m2.metric("Period high", money(high))
+        m3.metric("Period low", money(low))
+        m4.metric("Candles", f"{len(d):,}")
+
+        chart = px.area(
+            d.reset_index(),
+            x=d.index.name or "Datetime",
+            y="Close",
+            title=f"{symbol} · {chart_period} price movement",
+        )
+        if d.index.name is None:
+            chart = px.area(d.reset_index(), x="index", y="Close",
+                            title=f"{symbol} · {chart_period} price movement")
+        chart.update_traces(line={"width": 2}, fill="tozeroy", hovertemplate="₹%{y:,.2f}<extra></extra>")
+        chart.update_layout(
+            height=390,
+            margin={"l": 8, "r": 8, "t": 48, "b": 8},
+            showlegend=False,
+            xaxis_title=None,
+            yaxis_title="Price (₹)",
+            hovermode="x unified",
+        )
+        chart.update_xaxes(showgrid=False)
+        chart.update_yaxes(tickprefix="₹", separatethousands=True, gridcolor="rgba(148,163,184,0.12)")
+        st.plotly_chart(chart, use_container_width=True, config={"displayModeBar": False})
+        st.caption(
+            f"Latest available candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')} "
+            "• Data availability and timestamps are controlled by Yahoo Finance."
+        )
+
+    st.divider()
+    st.caption("PAPER MODE ONLY • No live order placement • Verify prices independently before making any financial decision.")
 
 def page_scanner():
     st.subheader("Opening-range scanner")
