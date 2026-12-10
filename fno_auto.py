@@ -420,7 +420,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
         c1, c2, c3 = st.columns(3)
         capital = c1.number_input("Starting virtual capital (₹)", min_value=1000.0, value=float(cfg["capital"]), step=10000.0)
         lot_size = c2.number_input("Verified units per lot", min_value=1, max_value=100000, value=int(cfg["lot_size"]), step=1)
-        margin = c3.number_input("Estimated margin per lot (₹)", min_value=0.0, value=float(cfg["margin_per_lot"]), step=5000.0)
+        margin = c3.number_input("Legacy futures margin (not used, ₹)", min_value=0.0, value=float(cfg["margin_per_lot"]), step=5000.0)
         c4, c5, c6 = st.columns(3)
         risk_pct = c4.number_input("Risk per trade (%)", min_value=0.1, max_value=2.0, value=float(cfg["risk_pct"]), step=0.1)
         daily_loss_pct = c5.number_input("Daily loss stop (%)", min_value=0.5, max_value=5.0, value=float(cfg["daily_loss_pct"]), step=0.5)
@@ -475,8 +475,6 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
         st.download_button("Download options paper ledger",option_trades.to_csv(index=False),"fno_options_paper_ledger.csv","text/csv")
     else:
         st.info("No option paper trades recorded yet.")
-    selected = st.selectbox("Index underlying to monitor", list(SYMBOLS.keys()), key="auto_fno_symbol")
-    candles = load_data(SYMBOLS[selected], "5d", "5m")
     st.write("**Futures automation:** Disabled — this automated workspace trades options only.")
     with _db() as con:
         summary = _account_summary(con, cfg)
@@ -485,7 +483,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     a.metric("Virtual balance", f"₹{summary['balance']:,.2f}")
     b.metric("Realised P&L", f"₹{summary['realised']:+,.2f}")
     c.metric("Open positions", str(summary["open_count"]))
-    d.metric("Margin allocated", f"₹{summary['margin_used']:,.2f}")
+    d.metric("Capital deployed", f"₹{summary['margin_used']:,.2f}")
     trades = get_option_trades()
     if not trades.empty:
         st.markdown("#### Options paper trade ledger")
