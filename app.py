@@ -12,6 +12,7 @@ import plotly.express as px
 import streamlit as st
 import yfinance as yf
 from fno_auto import page_auto_fno
+from ai_scenario_lab import page_scenario_lab
 from ui_theme import apply_theme
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -1259,12 +1260,17 @@ def page_fno():
             st.metric("Total marked P&L", money(float(book["Unrealised P&L"].sum())))
             st.download_button("Download F&O paper journal", book.to_csv(index=False), "fno_paper_journal.csv", "text/csv")
 
+def page_ai_scenario_lab():
+    page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior, research_market_read)
+
+
 PAGES = {
     "Dashboard": page_dashboard,
     "Market Scanner": page_scanner,
     "F&O Desk": page_fno,
     "Entry & Exit": page_entry_exit,
     "Time Machine": page_time_machine,
+    "AI Scenario Lab": page_ai_scenario_lab,
     "Risk Manager": page_risk,
     "Paper Trader": page_paper,
     "Alerts": page_alerts,
