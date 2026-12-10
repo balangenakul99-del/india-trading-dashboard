@@ -11,6 +11,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import yfinance as yf
+from fno_auto import page_auto_fno
 
 IST = ZoneInfo("Asia/Kolkata")
 st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wide")
@@ -702,8 +703,11 @@ def page_fno():
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
     st.subheader("F&O Desk — Futures and Options")
     st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No live order placement.")
-    futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab = st.tabs(
-        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data"])
+    futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab, auto_tab = st.tabs(
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "AI Auto Paper"])
+
+    with auto_tab:
+        page_auto_fno(load_data)
 
     with angel_tab:
         page_angel_live()
