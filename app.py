@@ -1261,7 +1261,8 @@ def page_fno():
             st.download_button("Download F&O paper journal", book.to_csv(index=False), "fno_paper_journal.csv", "text/csv")
 
 def page_ai_scenario_lab():
-    page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior, research_market_read)
+    page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior,
+                      research_market_read, angel_instrument_master, angel_full_quotes)
 
 
 PAGES = {
