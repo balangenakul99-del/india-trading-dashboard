@@ -488,68 +488,250 @@ def research_news_feed(symbol_query=""):
     return sorted(unique.values(), key=lambda x: x["_sort"], reverse=True)
 
 
+def research_intraday_behavior(symbol):
+    """Summarise the latest available 5-minute session; indicative Yahoo data."""
+    data = load_data(symbol, "5d", "5m")
+    if data.empty:
+        return None
+    day = latest_session(data)
+    if len(day) < 5:
+        return None
+    close = pd.to_numeric(day["Close"], errors="coerce").dropna()
+    if len(close) < 5:
+        return None
+    high = pd.to_numeric(day["High"], errors="coerce").reindex(close.index)
+    low = pd.to_numeric(day["Low"], errors="coerce").reindex(close.index)
+    opening = float(day["Open"].iloc[0])
+    last = float(close.iloc[-1])
+    ema9 = close.ewm(span=9, adjust=False).mean()
+    ema21 = close.ewm(span=21, adjust=False).mean()
+    delta = close.diff()
+    gains = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+    losses = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    rs = gains / losses.replace(0, np.nan)
+    rsi = 100 - (100 / (1 + rs))
+    prev = float(close.iloc[-4]) if len(close) >= 4 else float(close.iloc[0])
+    session_high = float(high.max())
+    session_low = float(low.min())
+    session_range = session_high - session_low
+    range_position = ((last - session_low) / session_range * 100) if session_range > 0 else 50.0
+    if last > float(ema9.iloc[-1]) > float(ema21.iloc[-1]):
+        trend = "Intraday uptrend"
+    elif last < float(ema9.iloc[-1]) < float(ema21.iloc[-1]):
+        trend = "Intraday downtrend"
+    else:
+        trend = "Mixed / consolidating"
+    if last > prev * 1.001:
+        momentum = "Short-term momentum improving"
+    elif last < prev * 0.999:
+        momentum = "Short-term momentum weakening"
+    else:
+        momentum = "Short-term momentum broadly flat"
+    return {
+        "Symbol": symbol,
+        "Last": last,
+        "Session change %": ((last / opening) - 1) * 100 if opening else 0.0,
+        "Session high": session_high,
+        "Session low": session_low,
+        "Range position %": range_position,
+        "RSI": float(rsi.iloc[-1]) if pd.notna(rsi.iloc[-1]) else None,
+        "Trend": trend,
+        "Momentum": momentum,
+        "Candle time": close.index[-1].strftime("%d %b, %I:%M %p IST"),
+        "Session date": close.index[-1].strftime("%d %b %Y"),
+    }
+
+
+def research_market_read(market, nifty, bank):
+    """Translate observable price/sector evidence into cautious plain-English context."""
+    sectors = market[~market["Instrument"].isin(
+        ["NIFTY 50", "BANK NIFTY", "SENSEX", "INDIA VIX"]
+    )].copy() if not market.empty else pd.DataFrame()
+    advancing = int((sectors["Change %"] > 0).sum()) if not sectors.empty else 0
+    declining = int((sectors["Change %"] < 0).sum()) if not sectors.empty else 0
+    total = len(sectors)
+    breadth_pct = (advancing / total * 100) if total else None
+    nifty_change = float(
+        market.loc[market["Instrument"] == "NIFTY 50", "Change %"].iloc[0]
+    ) if not market.empty and (market["Instrument"] == "NIFTY 50").any() else None
+    vix_row = market[market["Instrument"] == "INDIA VIX"] if not market.empty else pd.DataFrame()
+    vix_change = float(vix_row["Change %"].iloc[0]) if not vix_row.empty else None
+
+    if total and breadth_pct >= 65 and nifty_change is not None and nifty_change > 0:
+        regime = "Broad sector strength"
+        behaviour = "The index rise is being supported by most tracked sectors. This is healthier participation than a rally carried by only one or two groups."
+    elif total and breadth_pct <= 35 and nifty_change is not None and nifty_change < 0:
+        regime = "Broad sector weakness"
+        behaviour = "Selling is spread across most tracked sectors. That points to wider risk reduction rather than an isolated sector decline."
+    elif total and breadth_pct <= 35 and nifty_change is not None and nifty_change > 0:
+        regime = "Narrow / heavyweight-led rise"
+        behaviour = "The headline index is positive while most tracked sectors are not. A small number of heavyweight groups may be masking weaker participation."
+    elif total and breadth_pct >= 65 and nifty_change is not None and nifty_change < 0:
+        regime = "Index / sector divergence"
+        behaviour = "Most tracked sectors are positive while NIFTY is lower. Index-heavy constituents may be weighing on the headline number."
+    else:
+        regime = "Mixed participation"
+        behaviour = "Sector participation is divided. The market does not yet show a clean, broad risk-on or risk-off message."
+
+    if nifty is not None and bank is not None:
+        relative = bank["Session change %"] - nifty["Session change %"]
+        if relative > 0.25:
+            bank_read = f"Bank Nifty is outperforming NIFTY by {relative:.2f} percentage points intraday."
+        elif relative < -0.25:
+            bank_read = f"Bank Nifty is underperforming NIFTY by {abs(relative):.2f} percentage points intraday."
+        else:
+            bank_read = "Bank Nifty and NIFTY are moving broadly together intraday."
+    else:
+        bank_read = "Bank-vs-NIFTY relative strength is unavailable."
+
+    if vix_change is None:
+        volatility_read = "India VIX comparison is unavailable from the current Yahoo snapshot."
+    elif vix_change >= 5:
+        volatility_read = f"India VIX is up {vix_change:.2f}%: option-market fear/expected volatility is rising; verify the actual VIX level and live option prices."
+    elif vix_change <= -5:
+        volatility_read = f"India VIX is down {abs(vix_change):.2f}%: expected volatility is easing in this snapshot."
+    else:
+        volatility_read = f"India VIX change is {vix_change:+.2f}%: no large daily change in this snapshot."
+
+    return {
+        "regime": regime, "behaviour": behaviour, "advancing": advancing,
+        "declining": declining, "total": total, "breadth_pct": breadth_pct,
+        "bank_read": bank_read, "volatility_read": volatility_read,
+    }
+
+
+def research_headline_theme(title):
+    text = str(title).lower()
+    themes = [
+        (("rbi", "repo rate", "inflation", "gdp", "budget", "government", "fiscal"), "Macro / policy", "Rates, liquidity, currency and broad index sentiment"),
+        (("sebi", "nse", "regulation", "circular", "ban", "surveillance"), "Regulation / exchange", "Affected securities, market access and sector-specific positioning"),
+        (("result", "earnings", "profit", "revenue", "guidance", "dividend"), "Company / earnings", "The named company and its sector peers"),
+        (("fii", "fpi", "dii", "foreign investor", "inflow", "outflow"), "Institutional flows", "Index heavyweights, financials, currency and market breadth"),
+        (("crude", "oil", "rupee", "dollar", "bond yield", "war", "tariff"), "Global / commodity risk", "Energy, metals, exporters, importers and volatility"),
+        (("merger", "acquisition", "buyback", "stake sale", "order win"), "Corporate action / deal", "The named company, counterparties and relevant sector"),
+    ]
+    for terms, theme, channel in themes:
+        if any(term in text for term in terms):
+            return theme, channel
+    return "General market / company news", "Check the named securities and sector peers; price confirmation is required"
+
+
 @st.fragment(run_every="5m")
 def page_research():
-    st.subheader("Market Intelligence Centre")
-    st.caption("Free-source research dashboard • automatically refreshes about every 5 minutes while this page is open.")
-    st.warning("Research only. Yahoo prices can be delayed or incomplete. Headline tone is a simple keyword label, not AI analysis, investment advice or a trading signal.")
+    st.subheader("Market Behaviour & Reaction Centre")
+    st.caption("The aim is to explain price action and participation—not just list headlines. Refreshes about every five minutes while this page is open.")
+    st.warning("Research and paper-trading context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
 
-    symbol = st.text_input("Stock / index to research", "NIFTY 50", key="research_symbol").strip().upper()
+    symbol = st.text_input("Stock / index news focus", "NIFTY 50", key="research_symbol").strip().upper()
     refresh_col, info_col = st.columns([1, 3])
     with refresh_col:
-        refresh_now = st.button("Refresh intelligence", type="primary", key="research_refresh")
+        refresh_now = st.button("Refresh market read", type="primary", key="research_refresh")
     if refresh_now:
         research_market_snapshot.clear()
         research_news_feed.clear()
         st.rerun()
 
-    st.markdown("#### Market pulse")
     market = research_market_snapshot()
+    nifty = research_intraday_behavior("^NSEI")
+    bank = research_intraday_behavior("^NSEBANK")
+    read = research_market_read(market, nifty, bank)
+
+    st.markdown("#### 1 · What is the market doing?")
     if market.empty:
-        st.info("Yahoo market snapshot is unavailable right now. Try refreshing later.")
+        st.info("Daily market snapshot is unavailable. Try again later.")
     else:
         index_rows = market[market["Instrument"].isin(["NIFTY 50", "BANK NIFTY", "SENSEX"])]
         cols = st.columns(max(1, len(index_rows)))
         for col, (_, row) in zip(cols, index_rows.iterrows()):
             col.metric(str(row["Instrument"]), f"{row['Latest']:,.2f}", f"{row['Change %']:+.2f}%")
-            col.caption("Yahoo daily candle: " + str(row["Candle date"]))
-        st.markdown("#### Sector performance")
-        sectors = market[~market["Instrument"].isin(["NIFTY 50", "BANK NIFTY", "SENSEX"])].copy()
+            col.caption("Daily candle: " + str(row["Candle date"]))
+    if nifty:
+        a, b, c, d = st.columns(4)
+        a.metric("NIFTY intraday", f"{nifty['Session change %']:+.2f}%")
+        b.metric("Intraday structure", nifty["Trend"])
+        c.metric("RSI (14)", f"{nifty['RSI']:.1f}" if nifty["RSI"] is not None else "Unavailable")
+        d.metric("Position in session range", f"{nifty['Range position %']:.0f}%")
+        st.caption(f"Latest NIFTY 5-minute candle: {nifty['Candle time']} · {nifty['Momentum']}. Session high {nifty['Session high']:,.2f}; low {nifty['Session low']:,.2f}.")
+    else:
+        st.info("NIFTY intraday behaviour is unavailable from Yahoo right now.")
+    if bank:
+        st.caption(f"BANK NIFTY: {bank['Trend']} · {bank['Session change %']:+.2f}% from its first available session candle · {bank['Momentum']}.")
+    st.markdown("#### 2 · What does participation suggest?")
+    if read["total"]:
+        x, y, z = st.columns(3)
+        x.metric("Tracked sectors advancing", f"{read['advancing']} / {read['total']}")
+        y.metric("Tracked sectors declining", f"{read['declining']} / {read['total']}")
+        z.metric("Sector breadth", f"{read['breadth_pct']:.0f}% positive")
+        st.markdown(f"**Market regime: {read['regime']}**")
+        st.write(read["behaviour"])
+        st.write(read["bank_read"])
+        st.write(read["volatility_read"])
+        st.caption("Breadth here means the share of tracked sector indices advancing—not the official NSE advances/declines count across all listed shares.")
+        sectors = market[~market["Instrument"].isin(
+            ["NIFTY 50", "BANK NIFTY", "SENSEX", "INDIA VIX"]
+        )].sort_values("Change %", ascending=False)
         if not sectors.empty:
-            sectors = sectors.sort_values("Change %", ascending=False)
+            st.markdown("**Sector leadership and laggards**")
             st.dataframe(sectors, use_container_width=True, hide_index=True,
                          column_config={"Latest": st.column_config.NumberColumn(format="%.2f"),
                                         "Change %": st.column_config.NumberColumn(format="%.2f%%")})
+    else:
+        st.info("Sector participation cannot be assessed until sector-index data is available.")
+
+    st.markdown("#### 3 · What are traders reacting to?")
+    if nifty:
+        if nifty["Trend"] == "Intraday uptrend" and nifty["Range position %"] >= 70:
+            reaction = "Buyers have kept price near the upper part of the session range while the short EMAs are aligned upward. That is consistent with sustained intraday demand, but it does not reveal who is buying."
+        elif nifty["Trend"] == "Intraday downtrend" and nifty["Range position %"] <= 30:
+            reaction = "Sellers have kept price near the lower part of the session range while the short EMAs are aligned downward. That is consistent with sustained selling pressure, but it does not identify the sellers."
+        elif nifty["Trend"] == "Mixed / consolidating":
+            reaction = "Short EMAs are not aligned. Participants may be waiting for clearer direction; avoid treating a single candle or headline as confirmation."
         else:
-            st.caption("Sector index data is currently unavailable.")
+            reaction = "Price structure and session location are not fully aligned. This can happen during a pullback, rebound or choppy session; wait for follow-through."
+        st.write(reaction)
+    else:
+        st.write("Participant reaction cannot be inferred without a usable intraday price series.")
+    if read["total"] and read["breadth_pct"] is not None:
+        if read["breadth_pct"] >= 65:
+            st.write("The tracked sector set shows broad positive participation, a proxy for wider risk appetite.")
+        elif read["breadth_pct"] <= 35:
+            st.write("The tracked sector set shows weak participation, a proxy for defensive or risk-reducing behaviour.")
+        else:
+            st.write("The tracked sector set is split; there is no clear broad participation signal.")
+
+    st.markdown("#### 4 · What could happen next?")
+    if nifty and read["total"]:
+        st.markdown("**Bullish continuation — confirmation needed**")
+        st.write(f"Evidence to watch: NIFTY holding above its intraday short-EMA structure ({nifty['Trend']}) and sector breadth improving beyond the current {read['breadth_pct']:.0f}%. Invalidation: a sustained move below the session midpoint / short-EMA structure with breadth deteriorating.")
+        st.markdown("**Bearish continuation — confirmation needed**")
+        st.write(f"Evidence to watch: NIFTY losing its intraday short-EMA structure and more tracked sectors turning negative. Invalidation: recovery above the short-EMA structure with breadth broadening.")
+        st.markdown("**Sideways / wait**")
+        st.write("If price keeps crossing its short EMAs and sector breadth remains mixed, treat the session as range-bound until a sustained breakout or breakdown appears.")
+        st.caption("These are conditional scenarios, not probability forecasts or buy/sell calls. The page does not yet calculate official breadth, FII/DII flows, order-book pressure or verified participant positions.")
+    else:
+        st.info("Scenario analysis will appear when both intraday and sector data are available.")
 
     st.divider()
-    st.markdown("#### Live headline desk")
-    st.caption("RSS feeds are checked on a five-minute cache. Publisher timestamps are shown where supplied; delayed feeds remain delayed.")
+    st.markdown("#### 5 · News and likely transmission channel")
+    st.caption("This section classifies the subject of each headline and explains where to check for a market reaction. It does not claim the headline caused a price move.")
     headlines = research_news_feed(symbol if symbol and symbol != "NIFTY 50" else "")
     if headlines:
-        for item in headlines[:25]:
+        for item in headlines[:20]:
+            theme, channel = research_headline_theme(item["Title"])
             with st.container(border=True):
                 st.markdown(f"**{item['Title']}**")
-                st.caption(f"{item['Source']} • {item['Published']} • {item['Tone']}")
+                st.caption(f"{item['Source']} · {item['Published']} · {theme}")
+                st.write("**Potential transmission:** " + channel)
                 st.markdown(f"[Open original source]({item['Link']})")
     else:
         st.info("No RSS headlines could be retrieved. The feeds may be temporarily unavailable from the hosting server.")
 
     st.divider()
-    st.markdown("#### Research checklist")
-    checklist = ["What moved price today? Separate confirmed facts from commentary.",
-                 "Check index breadth and sector participation.",
-                 "Verify FII/DII figures from an official dated source before using them.",
-                 "Check RBI, SEBI, NSE and company announcements.",
-                 "Write bullish and bearish scenarios with evidence and invalidation levels.",
-                 "Record source links and publication dates; do not treat a scenario as a prediction."]
-    for item in checklist:
-        st.checkbox(item, key="research_" + str(abs(hash(item))))
-    notes = st.text_area("Thesis notes", height=160, placeholder=f"Research notes for {symbol}…")
-    st.download_button("Download notes", notes, "research_notes.txt", "text/plain")
-    st.caption("Not included yet: verified FII/DII daily flow figures or automatic option-chain/OI analytics. These need dependable structured sources; this page deliberately does not invent them.")
-
+    st.markdown("#### Research notes")
+    notes = st.text_area("Your market thesis: evidence, reaction and invalidation", height=150,
+                         placeholder=f"For {symbol}: What moved? Which sectors confirmed it? What would prove this view wrong?")
+    st.download_button("Download research notes", notes, "market_research_notes.txt", "text/plain")
+    st.caption("Data limitations: the sector breadth measure uses a small set of Yahoo sector indices; it is not whole-market breadth. FII/DII, official advances/declines, full option-chain OI shifts and order-book behaviour are not yet integrated. No live orders are placed.")
 
 def normal_cdf(x):
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
