@@ -43,6 +43,16 @@ def _connect():
     con.execute("""CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY, value TEXT NOT NULL
     )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS option_trades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, underlying TEXT NOT NULL,
+        option_symbol TEXT NOT NULL, token TEXT NOT NULL, expiry TEXT NOT NULL,
+        strike REAL NOT NULL, option_type TEXT NOT NULL, lots INTEGER NOT NULL,
+        lot_size INTEGER NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL,
+        target REAL NOT NULL, exit REAL, gross_pnl REAL, costs REAL, net_pnl REAL,
+        status TEXT NOT NULL, entry_time TEXT NOT NULL, exit_time TEXT,
+        entry_bar TEXT NOT NULL, exit_reason TEXT, ema_spread REAL,
+        atr_pct REAL, rsi REAL, quote_time TEXT
+    )""")
     con.commit()
     return con
 
@@ -256,10 +266,131 @@ def train_research_model(trades):
             "test_n": len(data)-split, "features": ["EMA spread %", "ATR %", "RSI"]}, None
 
 
-def page_auto_fno(load_data):
+
+def _option_quote(token, quote_fetcher, api_key, client_code, jwt):
+    rows = quote_fetcher([str(token)], api_key, client_code, jwt)
+    if not rows:
+        raise ValueError("Angel One returned no quote for this option contract.")
+    row = rows[0]
+    ltp = float(row.get("ltp") or 0)
+    if ltp <= 0:
+        raise ValueError("Option quote has no valid positive LTP.")
+    return ltp, str(row.get("exchFeedTime") or "")
+
+
+def process_option_bar(underlying, candles, master, quote_fetcher, api_key, client_code, jwt,
+                       stop_pct=30.0, target_pct=50.0):
+    """Paper-buy ATM CE on bullish cross and ATM PE on bearish cross using Angel One quotes."""
+    if candles is None or candles.empty or len(candles) < 35:
+        return "Waiting for sufficient 5-minute underlying candles."
+    if master is None or master.empty:
+        return "Load Angel One's current NFO contract master first."
+    m = _metrics(candles)
+    if len(m) < 3:
+        return "Waiting for indicator warm-up."
+    bar = m.iloc[-2]
+    previous = m.iloc[-3]
+    stamp = pd.Timestamp(m.index[-2])
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize(IST)
+    else:
+        stamp = stamp.tz_convert(IST)
+    now = pd.Timestamp.now(tz=IST)
+    if now.weekday() >= 5 or not (datetime.strptime("09:15","%H:%M").time() <= now.time() <= datetime.strptime("15:30","%H:%M").time()):
+        return "Outside regular NSE hours; option paper execution paused."
+    if (now - stamp).total_seconds() > 15 * 60:
+        return "Underlying data is stale; option paper execution paused."
+    bar_time = str(stamp)
+    cfg = get_config()
+    if not cfg or not cfg["enabled"]:
+        return "Automatic paper engine is paused."
+    with _db() as con:
+        last = con.execute("SELECT value FROM meta WHERE key=?", (f"last_option_bar_{underlying}",)).fetchone()
+        new_bar = not last or last["value"] != bar_time
+        if new_bar:
+            con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (f"last_option_bar_{underlying}",bar_time))
+        pos = con.execute("SELECT * FROM option_trades WHERE status='OPEN' ORDER BY id DESC LIMIT 1").fetchone()
+        cross_up = previous["fast"] <= previous["slow"] and bar["fast"] > bar["slow"]
+        cross_down = previous["fast"] >= previous["slow"] and bar["fast"] < bar["slow"]
+        if pos:
+            try:
+                ltp, quote_time = _option_quote(pos["token"],quote_fetcher,api_key,client_code,jwt)
+            except Exception as exc:
+                return f"Open option held; quote unavailable, no simulated exit: {exc}"
+            stop_hit = ltp <= float(pos["stop"])
+            target_hit = ltp >= float(pos["target"])
+            reverse = new_bar and ((pos["option_type"]=="CE" and cross_down) or (pos["option_type"]=="PE" and cross_up))
+            if stop_hit or target_hit or reverse:
+                reason = "Premium stop" if stop_hit else ("Premium target" if target_hit else "Underlying EMA reversal")
+                units = int(pos["lots"])*int(pos["lot_size"])
+                gross = (ltp-float(pos["entry"]))*units
+                costs = (ltp+float(pos["entry"]))*units*float(cfg["costs_bps"])/10000.0
+                con.execute("""UPDATE option_trades SET exit=?,gross_pnl=?,costs=?,net_pnl=?,
+                    status='CLOSED',exit_time=?,exit_reason=?,quote_time=? WHERE id=?""",
+                    (ltp,gross,costs,gross-costs,_now(),reason,quote_time,pos["id"]))
+                return f"Closed simulated {pos['option_symbol']} at ₹{ltp:.2f} ({reason})."
+            return f"Holding {pos['option_symbol']}; latest option LTP ₹{ltp:.2f}."
+        if not new_bar:
+            return "No new completed 5-minute signal candle."
+        if not (cross_up or cross_down):
+            return "No EMA 9/21 crossover on the latest completed candle."
+        option_type = "CE" if cross_up else "PE"
+        candidates = master[
+            (master["name"].astype(str).str.upper()==underlying.upper()) &
+            (master["instrumenttype"].astype(str).str.upper()=="OPTIDX") &
+            (master["symbol"].astype(str).str.endswith(option_type))
+        ].copy()
+        if candidates.empty:
+            return f"No current {underlying} {option_type} contracts in Angel One master."
+        candidates["expiry_dt"] = pd.to_datetime(candidates["expiry"],format="%d%b%Y",errors="coerce")
+        today = now.date()
+        candidates = candidates[candidates["expiry_dt"].dt.date >= today]
+        if candidates.empty:
+            return "No unexpired contracts available."
+        expiry = candidates["expiry_dt"].min()
+        candidates = candidates[candidates["expiry_dt"]==expiry].copy()
+        candidates["strike_num"] = pd.to_numeric(candidates["strike"],errors="coerce")/100.0
+        spot = float(bar["close"])
+        candidates = candidates.dropna(subset=["strike_num"])
+        if candidates.empty:
+            return "Contract master has no valid strikes."
+        contract = candidates.loc[(candidates["strike_num"]-spot).abs().idxmin()]
+        try:
+            ltp, quote_time = _option_quote(contract["token"],quote_fetcher,api_key,client_code,jwt)
+        except Exception as exc:
+            return f"Signal found but option quote failed; trade skipped: {exc}"
+        lot_size = int(float(contract["lotsize"]))
+        premium_cost = ltp*lot_size
+        summary = _account_summary(con,cfg)
+        risk_budget = summary["balance"]*float(cfg["risk_pct"])/100.0
+        day = now.date().isoformat()
+        day_pnl = con.execute("SELECT COALESCE(SUM(net_pnl),0) AS p FROM option_trades WHERE status='CLOSED' AND substr(exit_time,1,10)=?",(day,)).fetchone()["p"]
+        loss_limit = float(cfg["capital"])*float(cfg["daily_loss_pct"])/100.0
+        if premium_cost > risk_budget or premium_cost > summary["balance"]:
+            return f"Signal skipped: one lot premium ₹{premium_cost:,.2f} exceeds risk budget ₹{risk_budget:,.2f}."
+        if float(day_pnl or 0) <= -loss_limit:
+            return "Signal skipped: daily paper loss limit reached."
+        stop = ltp*(1-stop_pct/100.0)
+        target = ltp*(1+target_pct/100.0)
+        con.execute("""INSERT INTO option_trades
+            (underlying,option_symbol,token,expiry,strike,option_type,lots,lot_size,
+             entry,stop,target,status,entry_time,entry_bar,ema_spread,atr_pct,rsi,quote_time)
+            VALUES (?,?,?,?,?,?,1,?,?,?,?,'OPEN',?,?,?,?,?,?,?)""",
+            (underlying,str(contract["symbol"]),str(contract["token"]),str(contract["expiry"]),
+             float(contract["strike_num"]),option_type,lot_size,ltp,stop,target,_now(),bar_time,
+             float(bar["spread_pct"]),float(bar["atr_pct"]),float(bar["rsi"]),quote_time))
+        return f"Opened simulated BUY {contract['symbol']} at ₹{ltp:.2f}; premium at risk ₹{premium_cost:,.2f}."
+
+
+def get_option_trades():
+    with _db() as con:
+        return pd.read_sql_query("SELECT * FROM option_trades ORDER BY id DESC",con)
+
+
+def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=None):
     st.subheader("AI F&O Auto Paper Engine")
-    st.caption("Free research mode • 5-minute EMA crossover • index-futures proxy • simulated fills only")
-    st.warning("This first automated release simulates INDEX FUTURES using Yahoo index prices as a proxy. It does not simulate options or claim to have actual futures-contract prices. Option automation remains off until a reliable, permitted option-premium feed is available.")
+    st.caption("Free research mode • 5-minute EMA crossover • Angel One option premiums • simulated fills only")
+    st.info("Option paper trades use Angel One SmartAPI read-only FULL quotes. No broker order endpoint is called. Connect the Angel One session in the Angel One Live Data tab first. Market-data access does not require the static IP used for API order execution; no order execution is enabled.")
     cfg = get_config()
     if cfg is None:
         cfg = {"capital": 100000.0, "lot_size": 1, "margin_per_lot": 0.0,
@@ -288,6 +419,43 @@ def page_auto_fno(load_data):
         st.info("Engine paused. Save settings with the enable box checked to start automatic paper simulation.")
     if float(cfg["margin_per_lot"]) <= 0:
         st.info("Automatic entries are blocked until you enter a realistic margin-per-lot estimate from your broker/exchange.")
+    st.markdown("#### Automatic option buying")
+    st.caption("Bullish EMA cross → buy nearest-ATM CE. Bearish EMA cross → buy nearest-ATM PE. One lot maximum; premium-paid risk only. This first version does not short options or automate multi-leg spreads.")
+    angel_ready = bool(st.session_state.get("angel_jwt") and st.session_state.get("angel_api") and st.session_state.get("angel_client"))
+    if not angel_ready:
+        st.warning("Connect Angel One in the Angel One Live Data tab first. No options will be simulated without a real Angel One option quote.")
+    else:
+        try:
+            angel_master = st.session_state.get("angel_master_df")
+            if angel_master is None and angel_instrument_master:
+                raw_master = angel_instrument_master()
+                angel_master = raw_master[raw_master["exch_seg"].astype(str).str.lower().eq("nfo")].copy()
+                angel_master["expiry_dt"] = pd.to_datetime(angel_master["expiry"],format="%d%b%Y",errors="coerce")
+                st.session_state["angel_master_df"] = angel_master
+            available = sorted(angel_master.loc[angel_master["instrumenttype"].astype(str).str.upper().eq("OPTIDX"),"name"].dropna().astype(str).unique()) if angel_master is not None else []
+            if available:
+                option_underlying = st.selectbox("Index option underlying",available,index=available.index("NIFTY") if "NIFTY" in available else 0,key="auto_option_underlying")
+                option_symbol_map = {"NIFTY":"^NSEI","BANKNIFTY":"^NSEBANK","FINNIFTY":"NIFTY_FIN_SERVICE.NS","MIDCPNIFTY":"NIFTY_MID_SELECT.NS"}
+                if option_underlying in option_symbol_map:
+                    option_candles = load_data(option_symbol_map[option_underlying],"5d","5m")
+                    if cfg["enabled"] and angel_full_quotes:
+                        option_status = process_option_bar(option_underlying,option_candles,angel_master,angel_full_quotes,
+                            st.session_state["angel_api"],st.session_state["angel_client"],st.session_state["angel_jwt"])
+                        st.write(f"**Options engine:** {option_status}")
+                    else:
+                        st.write("**Options engine:** paused or quote connector unavailable.")
+                else:
+                    st.warning("No verified free underlying candle mapping is configured for this index yet.")
+            else:
+                st.warning("No index option contracts found in Angel One's contract master.")
+        except Exception as exc:
+            st.error(f"Options paper engine paused safely: {exc}")
+    option_trades = get_option_trades()
+    if not option_trades.empty:
+        st.dataframe(option_trades,use_container_width=True,hide_index=True)
+        st.download_button("Download options paper ledger",option_trades.to_csv(index=False),"fno_options_paper_ledger.csv","text/csv")
+    else:
+        st.info("No option paper trades recorded yet.")
     selected = st.selectbox("Index underlying to monitor", list(SYMBOLS.keys()), key="auto_fno_symbol")
     candles = load_data(SYMBOLS[selected], "5d", "5m")
     if cfg["enabled"] and float(cfg["margin_per_lot"]) > 0:
