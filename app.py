@@ -552,10 +552,10 @@ def page_angel_live():
                                 qdf["symbolToken"] = qdf["symbolToken"].astype(str)
                                 joined = chosen.merge(qdf, left_on="token", right_on="symbolToken", how="left")
                                 joined["option_type"] = joined["symbol"].astype(str).str[-2:]
-                                display = joined[["token", "strike_num", "option_type", "symbol", "lotsize", "ltp", "openInterest", "tradeVolume", "close", "exchangeFeedTime"]].rename(columns={
+                                display = joined[["token", "strike_num", "option_type", "symbol", "lotsize", "ltp", "opnInterest", "tradeVolume", "close", "exchFeedTime"]].rename(columns={
                                     "token":"Token", "strike_num":"Strike", "option_type":"Type", "symbol":"Trading symbol",
-                                    "lotsize":"Lot size", "ltp":"LTP", "openInterest":"OI",
-                                    "tradeVolume":"Volume", "close":"Previous close", "exchangeFeedTime":"Exchange feed time"
+                                    "lotsize":"Lot size", "ltp":"LTP", "opnInterest":"OI",
+                                    "tradeVolume":"Volume", "close":"Previous close", "exchFeedTime":"Exchange feed time"
                                 })
                                 st.session_state["angel_last_chain"] = display
                                 st.session_state["angel_last_chain_raw"] = joined
