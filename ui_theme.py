@@ -115,6 +115,16 @@ def apply_theme():
         .idt-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--idt-green);
             box-shadow: 0 0 10px rgba(33, 197, 142, .7); }
         .idt-muted { color: var(--idt-muted); font-size: 11px; }
+        .dashboard-hero {
+            padding: 1.05rem 1.25rem 1.15rem;
+            margin: .15rem 0 1.25rem;
+            border: 1px solid var(--idt-border);
+            border-radius: 15px;
+            background: linear-gradient(110deg, rgba(27, 48, 75, .72), rgba(16, 24, 39, .42) 68%, rgba(18, 62, 57, .28));
+        }
+        .dashboard-kicker { color: var(--idt-green); font-size: .68rem; font-weight: 750; letter-spacing: .16em; }
+        .dashboard-heading { color: var(--idt-text); font: 700 clamp(1.5rem, 2.8vw, 2.1rem) 'Space Grotesk', sans-serif; letter-spacing: -.04em; margin-top: .35rem; }
+        .dashboard-subtitle { color: var(--idt-muted); font-size: .9rem; margin-top: .2rem; }
         @media (max-width: 760px) {
             .block-container { padding: 1rem .85rem 2rem; }
             [data-testid="stMetric"] { padding: 10px 11px; min-height: 90px; }
