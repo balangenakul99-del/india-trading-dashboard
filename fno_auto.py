@@ -283,7 +283,17 @@ def _option_quote(token, quote_fetcher, api_key, client_code, jwt):
     ltp = float(row.get("ltp") or 0)
     if ltp <= 0:
         raise ValueError("Option quote has no valid positive LTP.")
-    return ltp, str(row.get("exchFeedTime") or "")
+    quote_time = str(row.get("exchFeedTime") or "")
+    parsed = pd.to_datetime(quote_time, errors="coerce")
+    if pd.isna(parsed):
+        raise ValueError("Angel One quote did not include a parseable exchange feed timestamp.")
+    if parsed.tzinfo is None:
+        parsed = parsed.tz_localize(IST)
+    else:
+        parsed = parsed.tz_convert(IST)
+    if (pd.Timestamp.now(tz=IST) - parsed).total_seconds() > 180:
+        raise ValueError("Angel One option quote is older than 3 minutes; stale quotes are rejected.")
+    return ltp, quote_time
 
 
 def process_option_bar(underlying, candles, master, quote_fetcher, api_key, client_code, jwt,
@@ -486,7 +496,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     st.markdown("#### Learning lab")
     st.caption("The first phase records trades and outcomes. Model training is an offline research report and does not change live simulation decisions.")
     if st.button("Train / evaluate research model"):
-        result, error = train_research_model(trades)
+        result, error = train_research_model(get_trades())
         if error:
             st.info(error)
         else:
