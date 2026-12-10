@@ -79,3 +79,15 @@ The app keeps the API key and session tokens in Streamlit session memory; MPIN a
 The Dashboard and F&O Desk show Yahoo Finance index snapshots (NIFTY 50, BANK NIFTY and SENSEX) and the Dashboard supports an NSE-symbol 1-minute chart. Streamlit refreshes these displayed sections every 30 seconds while the page is open. The app polls Yahoo Finance on that cadence, with a short cache to reduce repeat requests; this does **not** guarantee a new Yahoo quote every 30 seconds or exchange-grade streaming. Yahoo's published exchange coverage lists NSE (.NS) as real-time, but individual instruments and yfinance responses can vary. Treat the returned timestamp as authoritative and do not use this feed as an execution price. Yahoo's terms state that its data is informational and not intended for trading or investing; do not redistribute Yahoo data. See Yahoo's [exchange coverage and delay information](https://in.help.yahoo.com/kb/SLN2310.html).
 
 Yahoo/yfinance is not a dependable complete NSE F&O option-chain/OI feed. The app therefore does not fabricate option premiums, OI, PCR, or Greeks from index prices. Use a timestamped permitted snapshot/import for option-chain analysis. All trades remain paper-only.
+
+## Automatic F&O paper engine
+
+The F&O Desk includes an **AI Auto Paper** workspace:
+- Free 5-minute Yahoo Finance index data drives a transparent EMA 9/21 crossover research strategy.
+- The initial automated instrument is an **index-futures price proxy**. It uses the index value as a reference, not a verified futures-contract quote. Options are not auto-traded because Yahoo Finance does not provide a dependable option-premium feed.
+- One simulated position at a time; one lot per signal; entries are blocked unless the user supplies current lot size and an estimated margin per lot.
+- Risk sizing, daily loss stop, estimated costs, stop/target and a downloadable SQLite-backed paper ledger are included.
+- A research-only Random Forest evaluation becomes available after at least 50 closed trades. It is not allowed to control entries.
+- SQLite records persist across ordinary reruns, but Streamlit Community Cloud storage can be reset when the service restarts/redeploys. Download the CSV ledger regularly.
+
+The engine runs only while the AI Auto Paper page is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. The user must verify current exchange lot size and broker margin before enabling the simulation. No broker order-placement endpoints are present in this engine.
