@@ -47,3 +47,30 @@ streamlit run app.py
 - Validate all calculations, costs, taxes, liquidity and exchange rules independently before using any trading decision.
 
 This project is not investment advice.
+
+## Angel One SmartAPI (read-only F&O data)
+
+The F&O Desk includes an optional Angel One SmartAPI connector. It calls only:
+- Login/session authentication
+- The daily instrument master file
+- FULL market quotes for selected NFO contract tokens
+- Option Greeks and IV
+- Broker PCR and OI-buildup analytics
+
+The option-chain table is assembled by joining the instrument master to batched FULL quote responses; SmartAPI documentation does not describe a single native full option-chain endpoint. The current app fetches on-demand REST snapshots, not a continuously running WebSocket stream. Displayed-range PCR and highest displayed Call/Put OI strikes are limited to the selected strike window.
+
+### Connecting safely
+1. Create a SmartAPI application/API key in the Angel One SmartAPI developer portal and enable the market-data access needed for quotes/Greeks. Prefer a market-data-only key if the portal offers that key type.
+2. In Streamlit Community Cloud, open the app's **Manage app → Settings → Secrets** and optionally add:
+   `ANGEL_API_KEY = "your_api_key"`
+3. Open **F&O Desk → Angel One Live Data**. Enter your client code, MPIN and current 6-digit TOTP directly in the app's login form.
+4. Do not send API keys, MPINs, TOTP codes, JWTs or feed tokens in chat, GitHub issues, source files or screenshots.
+
+The app keeps the API key and session tokens in Streamlit session memory; MPIN and TOTP are not written to a file. Disconnect the session when finished. Streamlit Community Cloud is a shared hosted environment and its outbound IP may not suit every SmartAPI account/configuration. If authentication or broker network policy blocks the hosted app, use a local Windows-hosted deployment for the broker connection rather than disabling security controls.
+
+### Paper-trading safeguards
+- Paper trades can be created from a fetched option-chain snapshot and linked positions can be marked when a new snapshot is fetched.
+- Paper trades are simulations only; no broker order endpoints are called.
+- Session storage is temporary. Download the paper journal regularly.
+- Verify quotes, expiry, lot size, tick size and timestamps with Angel One before using the figures for decisions.
+
