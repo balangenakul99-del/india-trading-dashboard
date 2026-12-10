@@ -477,18 +477,19 @@ def research_news_feed(symbol_query=""):
                 bear = sum(term in text for term in bearish_terms)
                 tone = "Headline tone: positive words" if bull > bear else ("Headline tone: negative words" if bear > bull else "Headline tone: mixed / neutral")
                 items.append({"Source": source, "Title": title, "Link": link,
-                              "Published": published_text, "Tone": tone})
+                              "Published": published_text, "Tone": tone,
+                              "_sort": published.isoformat() if "published" in locals() and published else ""})
         except Exception:
             continue
     unique = {}
     for item in items:
         unique[item["Link"]] = item
-    return sorted(unique.values(), key=lambda x: x["Published"], reverse=True)
+    return sorted(unique.values(), key=lambda x: x["_sort"], reverse=True)
 
 
 @st.fragment(run_every="5m")
 def page_research():
-    st.subheader("AI Market Intelligence Centre")
+    st.subheader("Market Intelligence Centre")
     st.caption("Free-source research dashboard • automatically refreshes about every 5 minutes while this page is open.")
     st.warning("Research only. Yahoo prices can be delayed or incomplete. Headline tone is a simple keyword label, not AI analysis, investment advice or a trading signal.")
 
