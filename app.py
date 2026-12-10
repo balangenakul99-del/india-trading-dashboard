@@ -465,6 +465,7 @@ def research_news_feed(symbol_query=""):
                 pub_date = (node.findtext("pubDate") or "").strip()
                 if not title or not link:
                     continue
+                published = None
                 try:
                     published = parsedate_to_datetime(pub_date).astimezone(IST) if pub_date else None
                     published_text = published.strftime("%d %b %Y, %I:%M %p IST") if published else "Publisher timestamp unavailable"
@@ -478,7 +479,7 @@ def research_news_feed(symbol_query=""):
                 tone = "Headline tone: positive words" if bull > bear else ("Headline tone: negative words" if bear > bull else "Headline tone: mixed / neutral")
                 items.append({"Source": source, "Title": title, "Link": link,
                               "Published": published_text, "Tone": tone,
-                              "_sort": published.isoformat() if "published" in locals() and published else ""})
+                              "_sort": published.isoformat() if published else ""})
         except Exception:
             continue
     unique = {}
