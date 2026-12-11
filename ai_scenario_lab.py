@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
@@ -47,7 +48,7 @@ def _research_bias(market, nifty, bank, read):
 
 def generate_paths(candles, market=None, nifty=None, bank=None, read=None,
                    scenario_count=1000, horizon_bars=12, seed=20261211,
-                   progress_callback=None):
+                   progress_callback=None, spot_override=None):
     if candles is None or candles.empty or "Close" not in candles:
         raise ValueError("No historical candle data is available.")
     close = pd.to_numeric(candles["Close"], errors="coerce").dropna()
@@ -57,7 +58,7 @@ def generate_paths(candles, market=None, nifty=None, bank=None, read=None,
     returns = returns[-min(len(returns), 500):]
     if len(returns) < 30:
         raise ValueError("Not enough valid historical returns to simulate.")
-    spot = float(close.iloc[-1])
+    spot = float(spot_override) if spot_override is not None else float(close.iloc[-1])
     bias, evidence = _research_bias(market, nifty, bank, read)
     empirical_drift = float(np.median(returns))
     vol = float(np.std(returns, ddof=1))
@@ -121,14 +122,14 @@ def _implied_volatility(premium, spot, strike, years, option_type):
 def _fresh_quote_time(value):
     stamp = pd.to_datetime(value, errors="coerce")
     if pd.isna(stamp):
-        raise ValueError("Quote has no valid exchange-feed timestamp.")
+        raise ValueError("Quote has no valid API fetch timestamp.")
     if stamp.tzinfo is None:
         stamp = stamp.tz_localize(IST)
     else:
         stamp = stamp.tz_convert(IST)
     age = (pd.Timestamp.now(tz=IST) - stamp).total_seconds()
     if age < -60 or age > 180:
-        raise ValueError(f"Option quote is stale or invalid ({age:.0f}s old).")
+        raise ValueError(f"Option quote API fetch time is stale or invalid ({age:.0f}s old).")
     return stamp
 
 
@@ -183,7 +184,7 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
             ltp = float(row.get("ltp") or 0)
             if ltp <= 0:
                 continue
-            feed_time = _fresh_quote_time(row.get("exchFeedTime"))
+            feed_time = _fresh_quote_time(row.get("quote_time"))
             strike = float(row["strike_num"])
             lot_size = int(float(row["lot_size"]))
             years = _expiry_years(row["expiry"])
@@ -232,9 +233,26 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
 
 def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read,
                       instrument_master=None, full_quotes=None):
-    st.subheader("AI Scenario Lab — Manual Quote Mode")
-    st.caption("1,000 simulated index paths → broker-screen CE/PE premiums → budget filter → option premium ranges")
-    st.warning("Paper research only. Enter option quotes from your broker app. No Angel One connection or NSE scraping is used. Results depend on your entries. Black–Scholes projections assume constant IV and are estimates, not guaranteed forecasts or fills. No orders are sent.")
+    st.subheader("AI Scenario Lab — MegaBull Live Option Data")
+    st.caption("MegaBull option LTPs + Yahoo historical candles + Market Research → 1,000 simulated paths → budget-aware CE/PE ranking")
+    st.warning("PAPER RESEARCH ONLY. This page uses MegaBull GET market-data endpoints only. It does not call any order endpoint. Simulated option ranges use Black–Scholes with constant implied volatility; they are estimates, not guaranteed forecasts or fills.")
+
+    api_key = get_megabull_api_key()
+    if not api_key:
+        st.error("MegaBull API key not found. In Streamlit Cloud → App settings → Secrets, add MEGABULL_API_KEY = \"your regenerated API key\". Never paste the key into this page or GitHub.")
+        return
+
+    try:
+        master = get_instrument_master(api_key)
+        contracts = {
+            "NIFTY": parse_option_contracts(master, "NIFTY"),
+            "BANKNIFTY": parse_option_contracts(master, "BANKNIFTY"),
+        }
+    except Exception as exc:
+        st.error(f"MegaBull instrument download failed: {exc}")
+        st.caption("Only GET requests are used. Check that your API key is current and that the MegaBull instrument CSV is available.")
+        return
+
     c1, c2, c3 = st.columns(3)
     with c1:
         underlying = st.selectbox("Underlying", ["NIFTY", "BANKNIFTY"], key="scenario_underlying")
@@ -242,82 +260,135 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 10000000.0, 10000.0, 500.0, key="scenario_budget")
     with c3:
         deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 100, 50, 5, key="scenario_deploy_pct")
-    c4, c5 = st.columns(2)
+
+    available = contracts[underlying]
+    expiry_dates = sorted(available["expiry_date"].drop_duplicates().tolist())
+    if not expiry_dates:
+        st.error(f"No unexpired {underlying} options were found in MegaBull's instrument CSV.")
+        return
+
+    c4, c5, c6 = st.columns(3)
     with c4:
         horizon = st.selectbox("Forecast horizon", [6, 12, 18, 24], index=1,
                                format_func=lambda x: f"{x*5} minutes", key="scenario_horizon")
     with c5:
-        expiry_date = st.date_input("Option expiry date",
-            value=pd.Timestamp.now(tz=IST).date() + pd.Timedelta(days=7), key="scenario_expiry_date")
-    st.markdown("#### Enter option quotes from your broker app")
-    st.caption("Enter the latest CE and PE LTPs, strikes, lot size and the time you read the quotes. Leave an unavailable side at ₹0. Both sides use the selected expiry.")
-    q1, q2 = st.columns(2)
-    with q1:
-        st.markdown("**Call option (CE)**")
-        ce_strike = st.number_input("CE strike", min_value=0.0, value=0.0, step=50.0, key="scenario_ce_strike")
-        ce_ltp = st.number_input("CE LTP (₹)", min_value=0.0, value=0.0, step=0.05, key="scenario_ce_ltp")
-    with q2:
-        st.markdown("**Put option (PE)**")
-        pe_strike = st.number_input("PE strike", min_value=0.0, value=0.0, step=50.0, key="scenario_pe_strike")
-        pe_ltp = st.number_input("PE LTP (₹)", min_value=0.0, value=0.0, step=0.05, key="scenario_pe_ltp")
-    q3, q4, q5 = st.columns(3)
-    with q3:
-        lot_size = st.number_input("Units per lot", min_value=1, max_value=100000, value=1, key="scenario_lot_size")
-    with q4:
-        tick_size = st.number_input("Minimum price tick (₹)", min_value=0.01, max_value=10.0, value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
-    with q5:
-        quote_time = st.text_input("Quote time (IST)", value="", placeholder="11-Dec-2026 10:25:00",
-            help="Required: enter the actual broker quote timestamp. Quotes older than 3 minutes are rejected.")
-    st.caption("Budget covers premium only; keep extra funds for brokerage, taxes and slippage. Verify lot size, expiry and timestamp on your broker screen.")
-    if st.button("Generate 1,000 outcomes & rank CE / PE", type="primary", key="run_scenario_lab"):
+        expiry_date = st.selectbox("Option expiry", expiry_dates,
+            index=0, format_func=lambda d: d.strftime("%d %b %Y"), key="scenario_expiry")
+    with c6:
+        fallback_lot_size = st.number_input("Lot size if not in CSV", min_value=1, max_value=10000,
+            value=65, step=1, key="scenario_lot_size")
+    tick_fallback = st.number_input("Tick size fallback (₹)", min_value=0.01, max_value=10.0,
+        value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
+    st.caption("Contract tokens, strikes, expiry and option premiums are fetched from MegaBull. If its CSV does not contain lot size or tick size, the editable fallback values above are used; verify them with your broker.")
+
+    if st.button("Fetch live CE/PE prices & generate 1,000 outcomes", type="primary", key="run_scenario_lab"):
         st.session_state.pop("scenario_result", None)
         symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
         candles = load_data(symbol, "5d", "5m")
         if candles.empty:
-            st.error("Yahoo Finance did not return usable 5-minute underlying candles.")
-        elif expiry_date <= pd.Timestamp.now(tz=IST).date():
-            st.error("Choose an option expiry date later than today.")
-        elif (ce_ltp > 0 and ce_strike <= 0) or (pe_ltp > 0 and pe_strike <= 0):
-            st.error("Enter a valid strike for every option side with a premium.")
-        elif ce_ltp <= 0 and pe_ltp <= 0:
-            st.error("Enter at least one valid CE or PE premium.")
+            st.error("Yahoo Finance did not return enough 5-minute historical candles for the simulation.")
         else:
             try:
+                with st.spinner("Fetching current underlying price from MegaBull…"):
+                    index_token = get_index_token(master, underlying)
+                    spot_quote = get_ltp(api_key, index_token)
+                spot = float(spot_quote["ltp"])
+
                 market = market_snapshot()
                 nifty = intraday_behavior("^NSEI")
                 bank = intraday_behavior("^NSEBANK")
                 read = market_read(market, nifty, bank)
+
                 progress = st.progress(0, text="Initialising 1,000-path simulation…")
                 status = st.empty()
+
                 def on_progress(done, total):
-                    progress.progress(int(done * 100 / total), text=f"Generating market paths: {done:,} / {total:,}")
+                    progress.progress(int(done * 100 / total),
+                        text=f"Generating market paths: {done:,} / {total:,}")
                     status.caption(f"Computed {done:,} of {total:,} paths.")
-                paths, meta = generate_paths(candles, market, nifty, bank, read, 1000,
-                                              int(horizon), progress_callback=on_progress)
-                expiry_text = expiry_date.strftime("%d%b%Y").upper()
+
+                paths, meta = generate_paths(
+                    candles, market, nifty, bank, read, 1000, int(horizon),
+                    progress_callback=on_progress, spot_override=spot
+                )
+
+                expiry_contracts = available[available["expiry_date"] == expiry_date].copy()
+                nearest_strikes = sorted(
+                    expiry_contracts["strike_num"].dropna().unique(),
+                    key=lambda strike: abs(float(strike) - spot)
+                )[:5]
+                shortlist = expiry_contracts[expiry_contracts["strike_num"].isin(nearest_strikes)].copy()
+                shortlist = shortlist.sort_values(["strike_num", "option_type"])
+
+                if shortlist.empty:
+                    raise RuntimeError("No near-the-money CE/PE contracts were found for the selected expiry.")
+
                 quote_rows = []
-                for opt_type, strike, ltp in [("CE", ce_strike, ce_ltp), ("PE", pe_strike, pe_ltp)]:
-                    if ltp > 0:
-                        strike_label = int(strike) if float(strike).is_integer() else strike
-                        quote_rows.append({"symbol": f"{underlying}{strike_label}{opt_type}",
-                            "token": f"MANUAL-{opt_type}", "strike_num": float(strike),
-                            "lot_size": int(lot_size), "expiry": expiry_text, "ltp": float(ltp),
-                            "exchFeedTime": quote_time, "tick_size": float(tick_size) * 100.0})
-                ranked, selected = evaluate_option_candidates(paths, meta["spot"], pd.DataFrame(quote_rows),
-                    int(horizon), float(budget), float(deploy_pct))
-                st.session_state["scenario_result"] = {"paths": paths, "meta": meta,
-                    "options": ranked, "selected_option": selected, "underlying": underlying,
-                    "horizon": int(horizon), "budget": float(budget)}
-                progress.progress(100, text="1,000 / 1,000 paths generated • ranking complete")
-                status.success("Simulation and budget-aware option ranking completed.")
+                quote_errors = []
+                quote_progress = st.progress(0, text="Fetching MegaBull option LTPs…")
+                total_quotes = len(shortlist)
+                for number, (_, contract) in enumerate(shortlist.iterrows(), start=1):
+                    try:
+                        quote = get_ltp(api_key, contract["token"])
+                        if quote.get("exchange") and quote["exchange"].upper() != "NFO":
+                            raise RuntimeError("MegaBull did not identify this as an NFO contract.")
+                        csv_lot = contract.get("lot_size")
+                        lot_size = int(csv_lot) if pd.notna(csv_lot) and float(csv_lot) > 0 else int(fallback_lot_size)
+                        csv_tick = contract.get("tick_size")
+                        tick_size = float(csv_tick) if pd.notna(csv_tick) and float(csv_tick) > 0 else float(tick_fallback)
+                        quote_rows.append({
+                            "symbol": contract["symbol"],
+                            "token": contract["token"],
+                            "strike_num": float(contract["strike_num"]),
+                            "lot_size": lot_size,
+                            "expiry": contract["expiry"],
+                            "ltp": float(quote["ltp"]),
+                            "quote_time": quote["fetched_at"],
+                            "tick_size": tick_size * 100.0,
+                        })
+                    except Exception as quote_exc:
+                        quote_errors.append(f"{contract['symbol']}: {quote_exc}")
+                    quote_progress.progress(int(number * 100 / total_quotes),
+                        text=f"Fetching option quotes: {number:,} / {total_quotes:,}")
+
+                if not quote_rows:
+                    details = "; ".join(quote_errors[:3])
+                    raise RuntimeError("MegaBull did not return any usable near-ATM option prices. " + details)
+
+                ranked, selected = evaluate_option_candidates(
+                    paths, spot, pd.DataFrame(quote_rows), int(horizon),
+                    float(budget), float(deploy_pct)
+                )
+                st.session_state["scenario_result"] = {
+                    "paths": paths, "meta": meta, "options": ranked,
+                    "selected_option": selected, "underlying": underlying,
+                    "horizon": int(horizon), "budget": float(budget),
+                    "spot": spot, "spot_quote": spot_quote,
+                    "expiry": expiry_date.strftime("%d %b %Y"),
+                    "quote_errors": quote_errors,
+                }
+                progress.progress(100, text="1,000 / 1,000 paths generated • option ranking complete")
+                status.success(f"Fetched {len(quote_rows)} option quotes from MegaBull and completed the ranking.")
             except Exception as exc:
                 st.error(f"Scenario engine stopped safely: {exc}")
+
     result = st.session_state.get("scenario_result")
     if not result:
-        st.info("Enter at least one current option premium, strike, lot size, expiry and quote time, then generate scenarios.")
+        st.info("Choose the underlying, expiry and budget, then fetch MegaBull option prices to generate the 1,000 scenarios.")
         return
+
     paths, meta = result["paths"], result["meta"]
-    st.markdown("#### 1 · Creation of 1,000 market outcomes")
+    st.markdown("#### 1 · Live market inputs")
+    a, b, c = st.columns(3)
+    a.metric(f"{result['underlying']} index LTP", f"₹{result['spot']:,.2f}")
+    b.metric("MegaBull option quotes fetched", f"{len(result['options']):,}")
+    c.metric("Selected expiry", result["expiry"])
+    st.caption(f"Underlying LTP fetched from MegaBull at {result['spot_quote']['fetched_at']} IST. MegaBull's documented LTP response does not include an exchange-feed timestamp; this is the local API fetch time, not an independently verified exchange timestamp.")
+    if result["quote_errors"]:
+        with st.expander("Contracts skipped because their quotes were unavailable"):
+            st.write("\n".join(result["quote_errors"]))
+
+    st.markdown("#### 2 · Creation of 1,000 market outcomes")
     st.metric("Scenarios generated", f"{len(paths):,} / 1,000")
     fig = go.Figure()
     x = list(range(paths.shape[1]))
@@ -330,25 +401,25 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     fig.add_trace(go.Scatter(x=x, y=p10, mode="lines", line={"width": 1, "dash": "dot"},
         name="10th percentile", fill="tonexty", fillcolor="rgba(59,130,246,0.08)"))
     fig.add_trace(go.Scatter(x=x, y=median, mode="lines", line={"width": 3}, name="Median path"))
-    fig.add_hline(y=meta["spot"], line_dash="dash", annotation_text="Starting index level")
+    fig.add_hline(y=result["spot"], line_dash="dash", annotation_text="Starting index level")
     fig.update_layout(height=420, margin={"l": 8, "r": 8, "t": 25, "b": 8},
         xaxis_title="Future 5-minute candle", yaxis_title="Underlying index level",
         template="plotly_dark", hovermode="x")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-    st.caption(f"Spot {meta['spot']:,.2f} • Historical sample {meta['sample_count']} • 5m volatility {meta['volatility_pct_per_5m']:.3f}% • Candle {meta['last_candle']}")
-    st.markdown("#### 2 · Market Research context")
+    st.caption(f"Historical Yahoo sample {meta['sample_count']} returns • 5m volatility {meta['volatility_pct_per_5m']:.3f}% • Latest historical candle {meta['last_candle']}")
+    st.markdown("#### 3 · Market Research context")
     st.write("; ".join(meta["evidence"]) if meta["evidence"] else "No directional research adjustment was available.")
     st.caption(f"Bounded research bias: {meta['research_bias']:+.3f}. Headlines are not treated as causal price signals.")
-    st.markdown("#### 3 · Option contract ranking")
+    st.markdown("#### 4 · Option contract ranking")
     options = result["options"]
-    table = options[["Option", "Entry LTP", "Suggested limit", "Expiry", "Lot size",
+    table = options[["Option", "Token", "Entry LTP", "Suggested limit", "Expiry", "Lot size",
         "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
     table["Profit probability"] = (table["Profit probability"] * 100).round(1).astype(str) + "%"
     table["Expected return"] = (table["Expected return"] * 100).round(1).astype(str) + "%"
     st.dataframe(table, use_container_width=True, hide_index=True)
     selected = result["selected_option"]
     if selected is None:
-        st.warning("NO TRADE. No entered option passed the positive expected-return and 55% simulated profitable-close checks.")
+        st.warning("NO TRADE. No option passed the positive expected-return and 55% simulated profitable-close checks within your budget.")
     else:
         st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
@@ -362,8 +433,8 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         f.metric("Suggested lots", f"{selected['Affordable lots']:,}")
         g.metric("Premium outlay", f"₹{selected['Capital required']:,.2f}")
         h.metric("Budget remaining", f"₹{result['budget']-selected['Capital required']:,.2f}")
-        st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • Quote time {selected['Quote time']} • Horizon {result['horizon']*5} minutes")
-        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; real IV, spreads and liquidity can change estimates.")
+        st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • API fetch time {selected['Quote time']} IST • Horizon {result['horizon']*5} minutes")
+        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; actual IV, bid/ask spread, liquidity, slippage and charges can materially change outcomes. Suggested limit is an LTP-based paper reference, not an ask price or guaranteed fill.")
     st.download_button("Download option candidate ranking", options.to_csv(index=False),
         "india_trading_option_candidates.csv", "text/csv")
-    st.caption("Quotes are manually entered from your broker screen and must be refreshed by you. Suggested limits are paper references, not guaranteed fills. No broker orders are placed.")
+    st.caption("Market-data calls in this lab are GET-only. No order placement, modification or cancellation endpoints are called. Yahoo provides historical 5-minute candles; MegaBull supplies the current index and option LTP snapshots.")
