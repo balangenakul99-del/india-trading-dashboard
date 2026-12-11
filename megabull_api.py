@@ -215,3 +215,50 @@ def get_paper_trading_readiness(api_key):
         except Exception as exc:
             checks[label] = {"ok": False, "error": str(exc)}
     return checks
+
+
+def place_paper_limit_order(api_key, instrument_token, quantity, limit_price):
+    """Submit one explicitly requested MegaBull virtual-money LIMIT order.
+
+    A network timeout is treated as an uncertain submission; callers must reconcile
+    the order book before any retry. This function never retries automatically.
+    """
+    token = str(instrument_token).strip()
+    if not token.isdigit():
+        raise ValueError("Invalid MegaBull instrument token.")
+    qty = int(quantity)
+    price = float(limit_price)
+    if qty <= 0 or qty > 100000:
+        raise ValueError("Paper order quantity is outside the permitted safety range.")
+    if not pd.notna(price) or price <= 0:
+        raise ValueError("Paper order limit price must be positive.")
+    payload = {
+        "instrumentToken": token,
+        "qty": qty,
+        "type": "BUY",
+        "duration": "MIS",
+        "orderType": "LIMIT",
+        "price": round(price, 2),
+    }
+    try:
+        response = requests.post(
+            BASE_URL + "/api/order/buysell",
+            headers={"api-key": api_key, "accept": "application/json",
+                     "Content-Type": "application/json"},
+            json=payload,
+            timeout=20,
+        )
+    except requests.Timeout:
+        raise RuntimeError("MegaBull order submission timed out; the result is uncertain. Check the paper order book before trying again.")
+    except requests.RequestException:
+        raise RuntimeError("Could not confirm MegaBull order submission. Check the paper order book before trying again.")
+    try:
+        body = response.json()
+    except ValueError:
+        body = {"raw": response.text[:500]}
+    if response.status_code != 200:
+        message = body.get("message", "") if isinstance(body, dict) else ""
+        if isinstance(message, list):
+            message = "; ".join(map(str, message))
+        raise RuntimeError(f"MegaBull rejected the paper order (HTTP {response.status_code}): {message or 'No error detail returned.'}")
+    return {"request": payload, "response": body}
