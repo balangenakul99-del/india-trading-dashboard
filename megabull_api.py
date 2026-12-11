@@ -203,10 +203,15 @@ def get_my_positions(api_key):
 
 
 def get_paper_trading_readiness(api_key):
-    """Read-only capability check. Never places, modifies or cancels an order."""
-    profile = get_account_profile(api_key)
-    orders = get_my_orders(api_key)
-    positions = get_my_positions(api_key)
-    # Keep raw payloads server-side for the app's reconciliation display, but
-    # expose only non-sensitive account fields to the UI.
-    return {"profile": profile, "orders": orders, "positions": positions}
+    """Probe account, order-book and positions GET routes independently."""
+    checks = {}
+    for label, getter in (
+        ("account", get_account_profile),
+        ("orders", get_my_orders),
+        ("positions", get_my_positions),
+    ):
+        try:
+            checks[label] = {"ok": True, "payload": getter(api_key)}
+        except Exception as exc:
+            checks[label] = {"ok": False, "error": str(exc)}
+    return checks
