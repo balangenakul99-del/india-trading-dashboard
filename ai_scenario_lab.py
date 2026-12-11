@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
@@ -261,6 +261,45 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         st.error(f"MegaBull instrument download failed: {exc}")
         st.caption("Only GET requests are used. Check that your API key is current and that the MegaBull instrument CSV is available.")
         return
+
+    with st.expander("MegaBull Auto Paper Trading — account readiness", expanded=True):
+        st.caption("Read-only checks only: account profile, paper order book and paper positions. This check never places, modifies or cancels orders.")
+        if st.button("Check MegaBull paper-trading access", key="check_megabull_paper_access"):
+            with st.spinner("Checking MegaBull account permissions…"):
+                st.session_state["megabull_readiness"] = get_paper_trading_readiness(api_key)
+        readiness = st.session_state.get("megabull_readiness")
+        if readiness:
+            for label, title in [("account", "Account profile"), ("orders", "Paper order book"), ("positions", "Paper positions")]:
+                check = readiness.get(label, {})
+                if check.get("ok"):
+                    payload = check.get("payload")
+                    if isinstance(payload, dict):
+                        nested = payload.get("data", payload)
+                        if isinstance(nested, dict):
+                            safe = {}
+                            for key, value in nested.items():
+                                k = str(key).lower()
+                                if any(term in k for term in ("premium", "expiry", "virtual", "balance", "plan", "status", "subscription")):
+                                    if isinstance(value, (str, int, float, bool)) or value is None:
+                                        safe[str(key)] = value
+                            st.success(f"{title}: accessible")
+                            if safe:
+                                st.json(safe)
+                        else:
+                            st.success(f"{title}: accessible")
+                    elif isinstance(payload, list):
+                        st.success(f"{title}: accessible — {len(payload)} records returned")
+                    else:
+                        st.success(f"{title}: accessible")
+                else:
+                    st.error(f"{title}: unavailable — {check.get('error', 'Unknown API error')}")
+            all_ok = all(readiness.get(k, {}).get("ok") for k in ("account", "orders", "positions"))
+            if all_ok:
+                st.info("The three read-only API routes are accessible. This does not yet verify option-order acceptance, fill behaviour, or plan limits.")
+            else:
+                st.warning("Automatic paper execution remains disabled until the relevant MegaBull API permissions are confirmed.")
+        else:
+            st.info("Run the read-only check first. The result will tell us whether your current MegaBull account can access its order and position APIs.")
 
     c1, c2, c3 = st.columns(3)
     with c1:
