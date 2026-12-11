@@ -302,12 +302,38 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
 
                 progress = st.progress(0, text="Initialising 1,000-path simulation…")
                 status = st.empty()
+                animation_area = st.empty()
 
                 def on_progress(done, total):
                     progress.progress(int(done * 100 / total),
                         text=f"Generating market paths: {done:,} / {total:,}")
                     status.caption(f"Computed {done:,} of {total:,} paths.")
+                    # Animate the paths as they are generated, rather than waiting
+                    # for option ranking to finish successfully.
+                    if done == total or done % 200 == 0:
+                        partial = paths_for_animation[0:done]
+                        fig_live = go.Figure()
+                        x_live = list(range(partial.shape[1]))
+                        for path in partial[:180]:
+                            fig_live.add_trace(go.Scatter(
+                                x=x_live, y=path, mode="lines",
+                                line={"width": 1, "color": "rgba(80,150,220,0.18)"},
+                                showlegend=False, hoverinfo="skip"))
+                        median_live = np.median(partial, axis=0)
+                        fig_live.add_trace(go.Scatter(
+                            x=x_live, y=median_live, mode="lines",
+                            line={"width": 3}, name="Live median path"))
+                        fig_live.update_layout(
+                            height=360, margin={"l": 8, "r": 8, "t": 20, "b": 8},
+                            title=f"Building {done:,} of {total:,} scenarios",
+                            xaxis_title="Future 5-minute candle",
+                            yaxis_title="Underlying index level",
+                            template="plotly_dark", showlegend=True)
+                        animation_area.plotly_chart(
+                            fig_live, use_container_width=True,
+                            config={"displayModeBar": False}, key=f"scenario_build_{done}")
 
+                paths_for_animation = np.empty((1000, int(horizon) + 1), dtype=float)
                 paths, meta = generate_paths(
                     candles, market, nifty, bank, read, 1000, int(horizon),
                     progress_callback=on_progress, spot_override=spot
@@ -356,10 +382,18 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     details = "; ".join(quote_errors[:3])
                     raise RuntimeError("MegaBull did not return any usable near-ATM option prices. " + details)
 
-                ranked, selected = evaluate_option_candidates(
-                    paths, spot, pd.DataFrame(quote_rows), int(horizon),
-                    float(budget), float(deploy_pct)
-                )
+                ranking_error = None
+                try:
+                    ranked, selected = evaluate_option_candidates(
+                        paths, spot, pd.DataFrame(quote_rows), int(horizon),
+                        float(budget), float(deploy_pct)
+                    )
+                except ValueError as rank_exc:
+                    # Preserve the generated paths and graph even if no contract
+                    # passes the IV, freshness or budget filters.
+                    ranked, selected = pd.DataFrame(), None
+                    ranking_error = str(rank_exc)
+
                 st.session_state["scenario_result"] = {
                     "paths": paths, "meta": meta, "options": ranked,
                     "selected_option": selected, "underlying": underlying,
@@ -367,9 +401,13 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     "spot": spot, "spot_quote": spot_quote,
                     "expiry": expiry_date.strftime("%d %b %Y"),
                     "quote_errors": quote_errors,
+                    "ranking_error": ranking_error,
                 }
-                progress.progress(100, text="1,000 / 1,000 paths generated • option ranking complete")
-                status.success(f"Fetched {len(quote_rows)} option quotes from MegaBull and completed the ranking.")
+                progress.progress(100, text="1,000 / 1,000 paths generated • option checks complete")
+                if ranking_error:
+                    status.warning(f"Generated 1,000 scenarios and fetched {len(quote_rows)} option quotes, but no option passed the filters.")
+                else:
+                    status.success(f"Fetched {len(quote_rows)} option quotes from MegaBull and completed the ranking.")
             except Exception as exc:
                 st.error(f"Scenario engine stopped safely: {exc}")
 
@@ -417,10 +455,17 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
     table["Profit probability"] = (table["Profit probability"] * 100).round(1).astype(str) + "%"
     table["Expected return"] = (table["Expected return"] * 100).round(1).astype(str) + "%"
-    st.dataframe(table, use_container_width=True, hide_index=True)
+    if options.empty:
+        st.info("No option candidate passed the validation filters in this run. The generated scenario graph is still available above.")
+    else:
+        st.dataframe(table, use_container_width=True, hide_index=True)
     selected = result["selected_option"]
     if selected is None:
-        st.warning("NO TRADE. No option passed the positive expected-return and 55% simulated profitable-close checks within your budget.")
+        reason = result.get("ranking_error")
+        if reason:
+            st.warning(f"NO TRADE — {reason}")
+        else:
+            st.warning("NO TRADE. No option passed the positive expected-return and 55% simulated profitable-close checks within your budget.")
     else:
         st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
