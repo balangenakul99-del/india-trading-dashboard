@@ -240,6 +240,54 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
     return ranked, best
 
 
+def _inside_regular_market_window():
+    """Conservative NSE cash/F&O session window; exchange holidays are not verified."""
+    now = datetime.now(IST)
+    return now.weekday() < 5 and time(9, 15) <= now.time().replace(tzinfo=None) <= time(15, 30)
+
+
+@st.fragment(run_every="5s")
+def _render_selected_trade_live_chart(api_key, underlying_label, index_token, option_token, option_label):
+    """Poll MegaBull LTP snapshots and plot them; API has no exchange timestamp."""
+    st.markdown("#### LIVE · Selected trade price monitor")
+    st.caption("MegaBull LTP polling every 5 seconds while this app view is active. The API response has no exchange timestamp, so feed latency cannot be independently verified. This is a live-updating snapshot chart, not a tick-by-tick WebSocket chart.")
+    try:
+        index_quote = get_ltp(api_key, index_token)
+        option_quote = get_ltp(api_key, option_token)
+        now = datetime.now(IST)
+        stamp = now.strftime("%H:%M:%S")
+        key = f"selected_trade_ticks_{index_token}_{option_token}"
+        ticks = st.session_state.get(key, [])
+        ticks.append({
+            "time": stamp,
+            "index": float(index_quote["ltp"]),
+            "option": float(option_quote["ltp"]),
+        })
+        st.session_state[key] = ticks[-180:]
+        left, right = st.columns(2)
+        left.metric(f"{underlying_label} index LTP", f"{index_quote['ltp']:,.2f}")
+        right.metric(f"{option_label} option LTP", f"₹{option_quote['ltp']:,.2f}")
+        chart_data = pd.DataFrame(st.session_state[key])
+        if not chart_data.empty:
+            index_fig = go.Figure()
+            index_fig.add_trace(go.Scatter(x=chart_data["time"], y=chart_data["index"],
+                mode="lines+markers", name="Index LTP", line={"width": 2}))
+            index_fig.update_layout(height=260, title=f"{underlying_label} · sampled LTP",
+                xaxis_title="Local API fetch time (IST)", yaxis_title="Index points",
+                template="plotly_dark", margin={"l": 8, "r": 8, "t": 38, "b": 8})
+            option_fig = go.Figure()
+            option_fig.add_trace(go.Scatter(x=chart_data["time"], y=chart_data["option"],
+                mode="lines+markers", name="Option LTP", line={"width": 2}))
+            option_fig.update_layout(height=260, title=f"{option_label} · sampled LTP",
+                xaxis_title="Local API fetch time (IST)", yaxis_title="Option premium (₹)",
+                template="plotly_dark", margin={"l": 8, "r": 8, "t": 38, "b": 8})
+            st.plotly_chart(index_fig, use_container_width=True, config={"displayModeBar": False}, key=f"live_idx_{index_token}_{option_token}")
+            st.plotly_chart(option_fig, use_container_width=True, config={"displayModeBar": False}, key=f"live_opt_{index_token}_{option_token}")
+        st.caption(f"Last API response received locally at {now.strftime('%d-%b-%Y %H:%M:%S')} IST • {len(st.session_state[key])} samples retained in this session.")
+    except Exception as exc:
+        st.warning(f"Live chart refresh failed; last successful samples are retained. {exc}")
+
+
 def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read,
                       instrument_master=None, full_quotes=None):
     st.subheader("AI Scenario Lab — MegaBull Live Option Data")
@@ -567,6 +615,19 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • API fetch time {selected['Quote time']} IST • Horizon {result['horizon']*5} minutes")
         st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; actual IV, bid/ask spread, liquidity, slippage and charges can materially change outcomes. Suggested limit is an LTP-based paper reference, not an ask price or guaranteed fill.")
 
+        _render_selected_trade_live_chart(
+            api_key, result["underlying"], result["spot_quote"]["instrumentToken"],
+            selected["Token"], selected["Option"]
+        )
+
+        st.markdown("#### Market session and paper-order safety")
+        market_window = _inside_regular_market_window()
+        now_ist = datetime.now(IST)
+        if market_window:
+            st.success(f"Within regular NSE session window · {now_ist.strftime('%d-%b-%Y %H:%M:%S')} IST")
+            st.caption("Weekday/time window only; exchange holidays and special sessions are not independently checked.")
+        else:
+            st.warning(f"Outside regular NSE session window · {now_ist.strftime('%d-%b-%Y %H:%M:%S')} IST. Paper order submission is blocked here.")
         st.markdown("#### MegaBull order-acceptance test")
         st.caption("This is a one-time manual test of the virtual order endpoint. It sends one LIMIT BUY for one complete lot using MegaBull virtual funds. It does not place a real broker order.")
         readiness_now = st.session_state.get("megabull_readiness", {})
@@ -574,7 +635,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         test_order_key = f"megabull_order_test_{selected['Token']}"
         if not ready_now:
             st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
-        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
+        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=(not market_window) or bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
             try:
                 with st.spinner("Submitting one virtual-money LIMIT order…"):
                     live_positions = get_my_positions(api_key)
