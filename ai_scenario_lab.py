@@ -275,8 +275,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         expiry_date = st.selectbox("Option expiry", expiry_dates,
             index=0, format_func=lambda d: d.strftime("%d %b %Y"), key="scenario_expiry")
     with c6:
+        lot_defaults = {"NIFTY": 65, "BANKNIFTY": 30}
         fallback_lot_size = st.number_input("Lot size if not in CSV", min_value=1, max_value=10000,
-            value=65, step=1, key="scenario_lot_size")
+            value=lot_defaults[underlying], step=1, key=f"scenario_lot_size_{underlying}")
     tick_fallback = st.number_input("Tick size fallback (₹)", min_value=0.01, max_value=10.0,
         value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
     st.caption("Contract tokens, strikes, expiry and option premiums are fetched from MegaBull. If its CSV does not contain lot size or tick size, the editable fallback values above are used; verify them with your broker.")
