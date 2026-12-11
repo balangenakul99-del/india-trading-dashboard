@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, place_paper_limit_order
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
