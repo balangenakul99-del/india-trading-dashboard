@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from market_analysis import analyze_market, render_market_analysis
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -300,6 +301,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
             st.error("Yahoo Finance did not return enough 5-minute historical candles for the simulation.")
         else:
             try:
+                candles_15m = load_data(symbol, "10d", "15m")
+                candles_60m = load_data(symbol, "1mo", "60m")
+                technical_analysis = analyze_market(candles, candles_15m, candles_60m)
                 with st.spinner("Fetching current underlying price from MegaBull…"):
                     index_token = get_index_token(master, underlying)
                     spot_quote = get_ltp(api_key, index_token)
@@ -425,6 +429,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     "allocation": allocation,
                     "strike_scan": int(strike_scan),
                     "ranking_error": ranking_error,
+                    "technical_analysis": technical_analysis,
                 }
                 progress.progress(100, text="1,000 / 1,000 paths generated • option checks complete")
                 if ranking_error:
@@ -469,6 +474,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         template="plotly_dark", hovermode="x")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
     st.caption(f"Historical Yahoo sample {meta['sample_count']} returns • 5m volatility {meta['volatility_pct_per_5m']:.3f}% • Latest historical candle {meta['last_candle']}")
+    render_market_analysis(result.get("technical_analysis"))
     st.markdown("#### 3 · Market Research context")
     st.write("; ".join(meta["evidence"]) if meta["evidence"] else "No directional research adjustment was available.")
     st.caption(f"Bounded research bias: {meta['research_bias']:+.3f}. Headlines are not treated as causal price signals.")
