@@ -81,6 +81,54 @@ def generate_paths(candles, market=None, nifty=None, bank=None, read=None,
                    "sample_count": len(returns), "last_candle": str(close.index[-1])}
 
 
+
+def _indicator_projected_path(spot, technical, research_bias, horizon_bars):
+    """Create a deterministic indicator-led reference path; not a price guarantee."""
+    if not technical or not technical.get("available"):
+        return None, {"score": 0.0, "label": "Unavailable"}
+
+    atr = max(float(technical.get("atr") or 0.0), float(spot) * 0.0001)
+    score = 0.0
+    weights = 0.0
+
+    # Multi-timeframe trend alignment carries the largest directional weight.
+    trend_points = {"Bullish": 1.0, "Bearish": -1.0}
+    for key, weight in (("trend5", 0.34), ("trend15", 0.28), ("trend60", 0.20)):
+        trend = technical.get(key)
+        if trend in trend_points:
+            score += trend_points[trend] * weight
+            weights += weight
+
+    # Momentum, RSI and VWAP are scaled to ATR so the components remain comparable.
+    macd_component = float(np.clip(
+        float(technical.get("macd_hist") or 0.0) / atr, -1.0, 1.0))
+    rsi_component = float(np.clip(
+        (float(technical.get("rsi") or 50.0) - 50.0) / 20.0, -1.0, 1.0))
+    vwap = technical.get("vwap")
+    vwap_component = (float(np.clip((float(spot) - float(vwap)) / (2.0 * atr), -1.0, 1.0))
+                      if vwap is not None else 0.0)
+    score += 0.10 * macd_component + 0.08 * rsi_component + 0.06 * vwap_component
+    weights += 0.24
+
+    # Market-research adjustment is bounded and deliberately has a smaller influence.
+    score += 0.10 * float(np.clip(float(research_bias or 0.0) / 0.35, -1.0, 1.0))
+    weights += 0.10
+    score = float(np.clip(score / max(weights, 1e-9), -1.0, 1.0))
+
+    # Keep the projected drift modest, let it decay over the horizon, and anchor it
+    # gently toward VWAP when available. The ATR-based envelope is shown separately.
+    values = [float(spot)]
+    for step in range(1, int(horizon_bars) + 1):
+        decay = math.exp(-step / max(float(horizon_bars), 1.0))
+        momentum_move = atr * 0.16 * score * decay
+        mean_reversion = 0.0
+        if vwap is not None:
+            mean_reversion = float(np.clip((float(vwap) - values[-1]) * 0.025, -atr * 0.06, atr * 0.06))
+        values.append(max(0.0, values[-1] + momentum_move + mean_reversion))
+
+    label = "Bullish tilt" if score > 0.15 else "Bearish tilt" if score < -0.15 else "Neutral / range"
+    return np.asarray(values), {"score": score, "label": label, "atr": atr}
+
 def _normal_cdf(values):
     arr = np.asarray(values, dtype=float)
     erf = np.vectorize(math.erf, otypes=[float])
@@ -589,13 +637,32 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     fig.add_trace(go.Scatter(x=x, y=p90, mode="lines", line={"width": 1, "dash": "dot"}, name="90th percentile"))
     fig.add_trace(go.Scatter(x=x, y=p10, mode="lines", line={"width": 1, "dash": "dot"},
         name="10th percentile", fill="tonexty", fillcolor="rgba(59,130,246,0.08)"))
-    fig.add_trace(go.Scatter(x=x, y=median, mode="lines", line={"width": 3}, name="Median path"))
+    fig.add_trace(go.Scatter(x=x, y=median, mode="lines", line={"width": 3}, name="1,000-scenario median"))
+    projected, projection_meta = _indicator_projected_path(
+        result["spot"], result.get("technical_analysis"),
+        meta.get("research_bias", 0.0), result["horizon"]
+    )
+    if projected is not None:
+        fig.add_trace(go.Scatter(
+            x=x, y=projected, mode="lines",
+            line={"width": 3, "dash": "dash"}, name="Indicator-led projected path"
+        ))
     fig.add_hline(y=result["spot"], line_dash="dash", annotation_text="Starting index level")
     fig.update_layout(height=420, margin={"l": 8, "r": 8, "t": 25, "b": 8},
         xaxis_title="Future 5-minute candle", yaxis_title="Underlying index level",
         template="plotly_dark", hovermode="x")
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
     st.caption(f"Historical Yahoo sample {meta['sample_count']} returns • 5m volatility {meta['volatility_pct_per_5m']:.3f}% • Latest historical candle {meta['last_candle']}")
+    if projected is not None:
+        st.info(
+            f"Indicator-led path: {projection_meta['label']} • directional score "
+            f"{projection_meta['score']:+.2f}. It combines 5m/15m/60m trend alignment, "
+            "MACD, RSI, VWAP and the bounded Market Research bias. The dashed line is "
+            "a deterministic reference scenario; the percentile envelope and 1,000 "
+            "simulated paths show uncertainty."
+        )
+    else:
+        st.warning("Indicator-led projection is unavailable because the technical inputs are incomplete.")
     render_market_analysis(result.get("technical_analysis"))
     st.markdown("#### 3 · Market Research context")
     st.write("; ".join(meta["evidence"]) if meta["evidence"] else "No directional research adjustment was available.")
