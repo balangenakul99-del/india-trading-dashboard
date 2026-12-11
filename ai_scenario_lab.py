@@ -283,9 +283,11 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         expiry_date = st.selectbox("Option expiry", expiry_dates,
             index=0, format_func=lambda d: d.strftime("%d %b %Y"), key="scenario_expiry")
     with c6:
-        lot_defaults = {"NIFTY": 65, "BANKNIFTY": 30}
-        fallback_lot_size = st.number_input("Lot size if not in CSV", min_value=1, max_value=10000,
-            value=lot_defaults[underlying], step=1, key=f"scenario_lot_size_{underlying}")
+        strike_scan = st.selectbox("Strike search width", [21, 41, 61], index=2,
+            format_func=lambda n: f"{n} strikes (wide search)", key="scenario_strike_scan")
+    lot_defaults = {"NIFTY": 65, "BANKNIFTY": 30}
+    fallback_lot_size = st.number_input("Lot size if not in CSV", min_value=1, max_value=10000,
+        value=lot_defaults[underlying], step=1, key=f"scenario_lot_size_{underlying}")
     tick_fallback = st.number_input("Tick size fallback (₹)", min_value=0.01, max_value=10.0,
         value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
     st.caption("Contract tokens, strikes, expiry and option premiums are fetched from MegaBull. If its CSV does not contain lot size or tick size, the editable fallback values above are used; verify them with your broker.")
@@ -350,7 +352,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 nearest_strikes = sorted(
                     expiry_contracts["strike_num"].dropna().unique(),
                     key=lambda strike: abs(float(strike) - spot)
-                )[:5]
+                )[:int(strike_scan)]
                 shortlist = expiry_contracts[expiry_contracts["strike_num"].isin(nearest_strikes)].copy()
                 shortlist = shortlist.sort_values(["strike_num", "option_type"])
 
@@ -359,6 +361,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
 
                 quote_rows = []
                 quote_errors = []
+                st.caption(f"Wide strike scan: {len(nearest_strikes)} strikes × CE/PE (up to {len(shortlist)} contracts). This deliberately checks farther OTM contracts for lower premiums; affordability and risk are still validated.")
                 quote_progress = st.progress(0, text="Fetching MegaBull option LTPs…")
                 total_quotes = len(shortlist)
                 for number, (_, contract) in enumerate(shortlist.iterrows(), start=1):
@@ -389,6 +392,15 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     details = "; ".join(quote_errors[:3])
                     raise RuntimeError("MegaBull did not return any usable near-ATM option prices. " + details)
 
+                allocation = float(budget) * float(deploy_pct) / 100.0
+                budget_scan = pd.DataFrame(quote_rows)
+                if not budget_scan.empty:
+                    budget_scan["One-lot cost"] = budget_scan["ltp"] * budget_scan["lot_size"]
+                    budget_scan["Within allocation"] = budget_scan["One-lot cost"] <= allocation
+                    budget_scan["Option"] = budget_scan["symbol"]
+                    budget_scan["LTP"] = budget_scan["ltp"]
+                    budget_scan = budget_scan.sort_values("One-lot cost").reset_index(drop=True)
+
                 ranking_error = None
                 try:
                     ranked, selected = evaluate_option_candidates(
@@ -409,6 +421,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     "expiry": expiry_date.strftime("%d %b %Y"),
                     "quote_errors": quote_errors,
                     "quote_count": len(quote_rows),
+                    "budget_scan": budget_scan,
+                    "allocation": allocation,
+                    "strike_scan": int(strike_scan),
                     "ranking_error": ranking_error,
                 }
                 progress.progress(100, text="1,000 / 1,000 paths generated • option checks complete")
@@ -474,6 +489,13 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
             st.warning(f"NO TRADE — {reason}")
         else:
             st.warning("NO TRADE. No option passed the positive expected-return and 55% simulated profitable-close checks within your budget.")
+        scan = result.get("budget_scan", pd.DataFrame())
+        if not scan.empty:
+            st.markdown("#### Cheapest contracts found in the wide scan")
+            st.caption(f"Your premium allocation is ₹{result.get('allocation', 0):,.2f}. These are market quotes, not recommendations. Complete lots only.")
+            display_scan = scan[["Option", "token", "strike_num", "ltp", "lot_size", "One-lot cost", "Within allocation"]].head(12).copy()
+            display_scan.columns = ["Contract", "Token", "Strike", "LTP (₹)", "Units per lot", "One-lot premium (₹)", "Fits budget"]
+            st.dataframe(display_scan, use_container_width=True, hide_index=True)
     else:
         st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
