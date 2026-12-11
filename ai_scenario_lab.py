@@ -295,10 +295,11 @@ def _inside_regular_market_window():
 
 
 @st.fragment(run_every="5s")
-def _render_selected_trade_live_chart(api_key, underlying_label, index_token, option_token, option_label):
+def _render_selected_trade_live_chart(api_key, underlying_label, index_token, option_token, option_label,
+                                       technical, research_bias, horizon_bars, selected):
     """Poll MegaBull LTP snapshots and plot them; API has no exchange timestamp."""
     st.markdown("#### LIVE · Selected trade price monitor")
-    st.caption("MegaBull LTP polling every 5 seconds while this app view is active. The API response has no exchange timestamp, so feed latency cannot be independently verified. This is a live-updating snapshot chart, not a tick-by-tick WebSocket chart.")
+    st.caption("MegaBull LTP polling every 5 seconds while this app view is active. The projected paths re-anchor to each new LTP snapshot and use the latest scenario's indicator/research inputs. The API response has no exchange timestamp, so feed latency cannot be independently verified; this is not a tick-by-tick WebSocket feed.")
     try:
         index_quote = get_ltp(api_key, index_token)
         option_quote = get_ltp(api_key, option_token)
@@ -317,20 +318,69 @@ def _render_selected_trade_live_chart(api_key, underlying_label, index_token, op
         right.metric(f"{option_label} option LTP", f"₹{option_quote['ltp']:,.2f}")
         chart_data = pd.DataFrame(st.session_state[key])
         if not chart_data.empty:
+            live_spot = float(index_quote["ltp"])
+            live_option = float(option_quote["ltp"])
+            projected_index, projection_meta = _indicator_projected_path(
+                live_spot, technical, research_bias, horizon_bars
+            )
+            future_x = list(range(len(chart_data), len(chart_data) + int(horizon_bars) + 1))
+            history_x = list(range(len(chart_data)))
             index_fig = go.Figure()
-            index_fig.add_trace(go.Scatter(x=chart_data["time"], y=chart_data["index"],
-                mode="lines+markers", name="Index LTP", line={"width": 2}))
-            index_fig.update_layout(height=260, title=f"{underlying_label} · sampled LTP",
-                xaxis_title="Local API fetch time (IST)", yaxis_title="Index points",
+            index_fig.add_trace(go.Scatter(x=history_x, y=chart_data["index"],
+                mode="lines+markers", name="LIVE index LTP", line={"width": 2}))
+            if projected_index is not None:
+                index_fig.add_trace(go.Scatter(x=future_x, y=projected_index,
+                    mode="lines", name="Dynamic projected index path",
+                    line={"width": 3, "dash": "dash"}))
+                band = projection_meta["atr"] * 0.55 * np.sqrt(np.arange(len(projected_index)))
+                index_fig.add_trace(go.Scatter(x=future_x, y=projected_index + band,
+                    mode="lines", line={"width": 0}, name="Projection range",
+                    showlegend=False, hoverinfo="skip"))
+                index_fig.add_trace(go.Scatter(x=future_x, y=np.maximum(0, projected_index - band),
+                    mode="lines", line={"width": 0}, fill="tonexty",
+                    fillcolor="rgba(59,130,246,0.10)", name="Indicative range",
+                    hoverinfo="skip"))
+            index_fig.update_layout(height=290, title=f"{underlying_label} · LIVE + projected path",
+                xaxis_title="Live samples → future 5-minute steps", yaxis_title="Index points",
                 template="plotly_dark", margin={"l": 8, "r": 8, "t": 38, "b": 8})
             option_fig = go.Figure()
-            option_fig.add_trace(go.Scatter(x=chart_data["time"], y=chart_data["option"],
-                mode="lines+markers", name="Option LTP", line={"width": 2}))
-            option_fig.update_layout(height=260, title=f"{option_label} · sampled LTP",
-                xaxis_title="Local API fetch time (IST)", yaxis_title="Option premium (₹)",
+            option_fig.add_trace(go.Scatter(x=history_x, y=chart_data["option"],
+                mode="lines+markers", name="LIVE option LTP", line={"width": 2}))
+            if projected_index is not None:
+                try:
+                    opt_type = str(selected.get("Type", "CE")).upper()
+                    strike = float(selected["Strike"])
+                    iv = float(selected["Implied volatility"])
+                    years = _expiry_years(str(selected["Expiry"]))
+                    if years:
+                        remaining = max(years - (int(horizon_bars) * 5 * 60) / (365 * 24 * 60 * 60), 1e-8)
+                        model_now = float(_bs_price(np.array([live_spot]), strike, years, iv, opt_type)[0])
+                        model_future = _bs_price(projected_index, strike, remaining, iv, opt_type)
+                        # Anchor the model curve to the observed option LTP so the
+                        # projected premium path begins exactly at the live quote.
+                        scale = live_option / max(model_now, 1e-6)
+                        projected_option = np.maximum(0.01, model_future * scale)
+                        option_fig.add_trace(go.Scatter(x=future_x, y=projected_option,
+                            mode="lines", name="Dynamic projected option path",
+                            line={"width": 3, "dash": "dash"}))
+                        option_band = np.maximum(live_option * 0.08,
+                            projected_option * 0.12) * np.sqrt(np.arange(len(projected_option)))
+                        option_fig.add_trace(go.Scatter(x=future_x, y=projected_option + option_band,
+                            mode="lines", line={"width": 0}, name="Projection range",
+                            showlegend=False, hoverinfo="skip"))
+                        option_fig.add_trace(go.Scatter(x=future_x, y=np.maximum(0, projected_option - option_band),
+                            mode="lines", line={"width": 0}, fill="tonexty",
+                            fillcolor="rgba(59,130,246,0.10)", name="Indicative range",
+                            hoverinfo="skip"))
+                except Exception as projection_exc:
+                    st.caption(f"Option projection unavailable for this refresh: {projection_exc}")
+            option_fig.update_layout(height=290, title=f"{option_label} · LIVE + projected path",
+                xaxis_title="Live samples → future 5-minute steps", yaxis_title="Option premium (₹)",
                 template="plotly_dark", margin={"l": 8, "r": 8, "t": 38, "b": 8})
             st.plotly_chart(index_fig, use_container_width=True, config={"displayModeBar": False}, key=f"live_idx_{index_token}_{option_token}")
             st.plotly_chart(option_fig, use_container_width=True, config={"displayModeBar": False}, key=f"live_opt_{index_token}_{option_token}")
+            if projected_index is not None:
+                st.caption(f"Projection refresh: {projection_meta['label']} · score {projection_meta['score']:+.2f} · re-anchored to latest index and option LTP. Technical indicators/research are from the latest scenario run; regenerate the scenario to refresh those inputs.")
         st.caption(f"Last API response received locally at {now.strftime('%d-%b-%Y %H:%M:%S')} IST • {len(st.session_state[key])} samples retained in this session.")
     except Exception as exc:
         st.warning(f"Live chart refresh failed; last successful samples are retained. {exc}")
@@ -709,7 +759,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
 
         _render_selected_trade_live_chart(
             api_key, result["underlying"], result["spot_quote"]["instrumentToken"],
-            selected["Token"], selected["Option"]
+            selected["Token"], selected["Option"],
+            result.get("technical_analysis"), meta.get("research_bias", 0.0),
+            result["horizon"], selected
         )
 
         st.markdown("#### Market session and paper-order safety")
