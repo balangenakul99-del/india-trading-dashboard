@@ -1,5 +1,5 @@
 import io
-from datetime import datetime
+from datetime import datetime, time
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -106,8 +106,6 @@ def get_index_token(master, underlying):
 def parse_option_contracts(master, underlying):
     """Parse current index-option contracts from MegaBull's instrument CSV."""
     import re
-    from datetime import date
-
     prefix = "NIFTY" if underlying == "NIFTY" else "BANKNIFTY"
     rows = []
     for _, row in master.iterrows():
@@ -140,7 +138,8 @@ def parse_option_contracts(master, underlying):
             strike = float(strike_text)
         except (ValueError, TypeError):
             continue
-        if expiry < date.today():
+        now_ist = datetime.now(IST)
+        if expiry < now_ist.date() or (expiry == now_ist.date() and now_ist.time() >= time(15, 30)):
             continue
 
         token = str(row.get("instrumentToken", "")).strip()
