@@ -74,7 +74,7 @@ def generate_paths(candles, market=None, nifty=None, bank=None, read=None,
         sampled = sampled - empirical_drift + adjusted_drift
         paths[start:end, 1:] = spot * np.exp(np.cumsum(sampled, axis=1))
         if progress_callback:
-            progress_callback(end, scenario_count)
+            progress_callback(end, scenario_count, paths[:end].copy())
     return paths, {"spot": spot, "volatility_pct_per_5m": vol * 100,
                    "research_bias": bias, "evidence": evidence,
                    "sample_count": len(returns), "last_candle": str(close.index[-1])}
@@ -304,14 +304,14 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 status = st.empty()
                 animation_area = st.empty()
 
-                def on_progress(done, total):
+                def on_progress(done, total, paths_generated):
                     progress.progress(int(done * 100 / total),
                         text=f"Generating market paths: {done:,} / {total:,}")
                     status.caption(f"Computed {done:,} of {total:,} paths.")
                     # Animate the paths as they are generated, rather than waiting
                     # for option ranking to finish successfully.
                     if done == total or done % 200 == 0:
-                        partial = paths_for_animation[0:done]
+                        partial = paths_generated
                         fig_live = go.Figure()
                         x_live = list(range(partial.shape[1]))
                         for path in partial[:180]:
@@ -333,7 +333,6 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                             fig_live, use_container_width=True,
                             config={"displayModeBar": False}, key=f"scenario_build_{done}")
 
-                paths_for_animation = np.empty((1000, int(horizon) + 1), dtype=float)
                 paths, meta = generate_paths(
                     candles, market, nifty, bank, read, 1000, int(horizon),
                     progress_callback=on_progress, spot_override=spot
