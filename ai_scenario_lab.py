@@ -244,7 +244,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                       instrument_master=None, full_quotes=None):
     st.subheader("AI Scenario Lab — MegaBull Live Option Data")
     st.caption("MegaBull option LTPs + Yahoo historical candles + Market Research → 1,000 simulated paths → budget-aware CE/PE ranking")
-    st.warning("PAPER RESEARCH ONLY. This page uses MegaBull GET market-data endpoints only. It does not call any order endpoint. Simulated option ranges use Black–Scholes with constant implied volatility; they are estimates, not guaranteed forecasts or fills.")
+    st.warning("PAPER MODE ONLY. Market data uses MegaBull GET endpoints. The only order action is an explicitly clicked one-lot virtual LIMIT-order test; no real broker or live-money order endpoint is used. Simulated option ranges use Black–Scholes with constant implied volatility and are not guaranteed forecasts or fills.")
 
     api_key = get_megabull_api_key()
     if not api_key:
@@ -574,7 +574,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         test_order_key = f"megabull_order_test_{selected['Token']}"
         if not ready_now:
             st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
-        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test"):
+        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
             try:
                 with st.spinner("Submitting one virtual-money LIMIT order…"):
                     live_positions = get_my_positions(api_key)
@@ -592,10 +592,12 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 st.session_state[test_order_key] = order_result
                 st.success("MegaBull accepted the HTTP request. Check the returned order status below; acceptance is not proof of a fill.")
             except Exception as order_exc:
+                if "timed out" in str(order_exc).lower() or "before trying again" in str(order_exc).lower():
+                    st.session_state["megabull_order_submission_uncertain"] = True
                 st.error(str(order_exc))
         if st.session_state.get(test_order_key):
             st.json(st.session_state[test_order_key]["response"])
             st.caption("If the response is unclear or the request timed out, inspect MegaBull's order book before attempting another submission. No automatic retry is performed.")
     st.download_button("Download option candidate ranking", options.to_csv(index=False),
         "india_trading_option_candidates.csv", "text/csv")
-    st.caption("Market-data calls in this lab are GET-only. No order placement, modification or cancellation endpoints are called. Yahoo provides historical 5-minute candles; MegaBull supplies the current index and option LTP snapshots.")
+    st.caption("Yahoo provides historical 5-minute candles; MegaBull supplies current index and option LTP snapshots. The guarded one-lot test is the only order submission in this page; it is a virtual-money LIMIT BUY and is never retried automatically. No order modification or cancellation is automated.")
