@@ -182,3 +182,31 @@ def parse_option_contracts(master, underlying):
     if result.empty:
         raise RuntimeError(f"No current {underlying} CE/PE contracts could be parsed from MegaBull's instrument CSV.")
     return result.sort_values(["expiry_date", "strike_num", "option_type"]).reset_index(drop=True)
+
+
+def get_account_profile(api_key):
+    """Read MegaBull account tier and virtual-account status without exposing identifiers."""
+    payload = _get_json("/api/user/my", api_key)
+    if not isinstance(payload, dict):
+        raise RuntimeError("MegaBull returned an unexpected account-profile response.")
+    return payload
+
+
+def get_my_orders(api_key):
+    """Read current user's MegaBull paper order book."""
+    return _get_json("/api/order/my", api_key)
+
+
+def get_my_positions(api_key):
+    """Read current user's MegaBull paper positions."""
+    return _get_json("/api/position/my", api_key)
+
+
+def get_paper_trading_readiness(api_key):
+    """Read-only capability check. Never places, modifies or cancels an order."""
+    profile = get_account_profile(api_key)
+    orders = get_my_orders(api_key)
+    positions = get_my_positions(api_key)
+    # Keep raw payloads server-side for the app's reconciliation display, but
+    # expose only non-sensitive account fields to the UI.
+    return {"profile": profile, "orders": orders, "positions": positions}
