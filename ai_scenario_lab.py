@@ -174,6 +174,7 @@ def _expiry_years(expiry):
 
 def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, deploy_pct=50.0):
     candidates = []
+    rejection_reasons = []
     allocation = budget * deploy_pct / 100.0
     horizon_seconds = horizon_bars * 5 * 60
     for _, row in option_rows.iterrows():
@@ -183,19 +184,23 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
                 continue
             ltp = float(row.get("ltp") or 0)
             if ltp <= 0:
+                rejection_reasons.append(f"{row.get('symbol', 'contract')}: non-positive LTP")
                 continue
             feed_time = _fresh_quote_time(row.get("quote_time"))
             strike = float(row["strike_num"])
             lot_size = int(float(row["lot_size"]))
             years = _expiry_years(row["expiry"])
             if lot_size <= 0 or not years:
+                rejection_reasons.append(f"{row.get('symbol', 'contract')}: invalid lot size or expiry")
                 continue
             iv = _implied_volatility(ltp, spot, strike, years, opt_type)
             if iv is None:
+                rejection_reasons.append(f"{row.get('symbol', 'contract')}: LTP cannot produce an IV in the model's 2%–300% range")
                 continue
             one_lot_cost = ltp * lot_size
             lots = int(allocation // one_lot_cost) if one_lot_cost else 0
             if lots < 1:
+                rejection_reasons.append(f"{row.get('symbol', 'contract')}: one lot costs ₹{one_lot_cost:,.2f}, above the ₹{allocation:,.2f} deployment allocation")
                 continue
             future_years = max(years - horizon_seconds / (365 * 24 * 60 * 60), 1e-8)
             premiums = _bs_price(paths[:, 1:], strike, future_years, iv, opt_type)
@@ -220,10 +225,13 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
                 "Expected close low": float(close_low), "Expected close high": float(close_high),
                 "Implied volatility": iv, "Quote time": str(feed_time), "Score": score,
             })
-        except Exception:
+        except Exception as exc:
+            rejection_reasons.append(f"{row.get('symbol', 'contract')}: {exc}")
             continue
     if not candidates:
-        raise ValueError("No entered option passed quote freshness, IV and budget checks. Verify quote time, expiry, strike, premium and lot size.")
+        detail = "; ".join(rejection_reasons[:6])
+        suffix = f" Rejections: {detail}" if detail else ""
+        raise ValueError("No option passed quote freshness, IV and budget checks." + suffix)
     ranked = pd.DataFrame(candidates).sort_values("Score", ascending=False).reset_index(drop=True)
     best = ranked.iloc[0].to_dict()
     if best["Expected return"] <= 0 or best["Profit probability"] < 0.55:
@@ -400,6 +408,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     "spot": spot, "spot_quote": spot_quote,
                     "expiry": expiry_date.strftime("%d %b %Y"),
                     "quote_errors": quote_errors,
+                    "quote_count": len(quote_rows),
                     "ranking_error": ranking_error,
                 }
                 progress.progress(100, text="1,000 / 1,000 paths generated • option checks complete")
@@ -419,7 +428,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.markdown("#### 1 · Live market inputs")
     a, b, c = st.columns(3)
     a.metric(f"{result['underlying']} index LTP", f"₹{result['spot']:,.2f}")
-    b.metric("MegaBull option quotes fetched", f"{len(result['options']):,}")
+    b.metric("MegaBull option quotes fetched", f"{result.get('quote_count', len(result['options'])):,}")
     c.metric("Selected expiry", result["expiry"])
     st.caption(f"Underlying LTP fetched from MegaBull at {result['spot_quote']['fetched_at']} IST. MegaBull's documented LTP response does not include an exchange-feed timestamp; this is the local API fetch time, not an independently verified exchange timestamp.")
     if result["quote_errors"]:
@@ -450,13 +459,13 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.caption(f"Bounded research bias: {meta['research_bias']:+.3f}. Headlines are not treated as causal price signals.")
     st.markdown("#### 4 · Option contract ranking")
     options = result["options"]
-    table = options[["Option", "Token", "Entry LTP", "Suggested limit", "Expiry", "Lot size",
-        "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
-    table["Profit probability"] = (table["Profit probability"] * 100).round(1).astype(str) + "%"
-    table["Expected return"] = (table["Expected return"] * 100).round(1).astype(str) + "%"
     if options.empty:
         st.info("No option candidate passed the validation filters in this run. The generated scenario graph is still available above.")
     else:
+        table = options[["Option", "Token", "Entry LTP", "Suggested limit", "Expiry", "Lot size",
+            "Affordable lots", "Capital required", "Profit probability", "Expected return", "Score"]].copy()
+        table["Profit probability"] = (table["Profit probability"] * 100).round(1).astype(str) + "%"
+        table["Expected return"] = (table["Expected return"] * 100).round(1).astype(str) + "%"
         st.dataframe(table, use_container_width=True, hide_index=True)
     selected = result["selected_option"]
     if selected is None:
