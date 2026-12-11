@@ -266,9 +266,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     with c1:
         underlying = st.selectbox("Underlying", ["NIFTY", "BANKNIFTY"], key="scenario_underlying")
     with c2:
-        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 10000000.0, 10000.0, 500.0, key="scenario_budget")
+        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 10000000.0, 1500.0, 100.0, key="scenario_budget")
     with c3:
-        deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 100, 50, 5, key="scenario_deploy_pct")
+        deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 100, 90, 5, key="scenario_deploy_pct")
 
     available = contracts[underlying]
     expiry_dates = sorted(available["expiry_date"].drop_duplicates().tolist())
@@ -411,6 +411,16 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                         paths, spot, pd.DataFrame(quote_rows), int(horizon),
                         float(budget), float(deploy_pct)
                     )
+                    # Do not let option-premium simulation override a conflicting
+                    # multi-timeframe underlying trend assessment.
+                    if selected is not None:
+                        expected_type = "CE" if technical_analysis.get("bias") == "CE bias" else "PE" if technical_analysis.get("bias") == "PE bias" else None
+                        if expected_type is None:
+                            selected = None
+                            ranking_error = "Technical analysis is mixed or incomplete; directional option selection is blocked."
+                        elif selected.get("Type") != expected_type:
+                            selected = None
+                            ranking_error = f"Top-ranked contract conflicts with the technical {expected_type} bias; no trade is selected."
                 except ValueError as rank_exc:
                     # Preserve the generated paths and graph even if no contract
                     # passes the IV, freshness or budget filters.
