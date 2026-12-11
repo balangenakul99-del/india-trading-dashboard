@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, place_paper_limit_order
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
@@ -348,6 +348,31 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 st.warning("Automatic paper execution remains disabled until the relevant MegaBull API permissions are confirmed.")
         else:
             st.info("Run the read-only check first. The result will tell us whether your current MegaBull account can access its order and position APIs.")
+
+    with st.expander("Paper order & position monitor", expanded=False):
+        st.caption("Read-only reconciliation against MegaBull. This is the prerequisite for safely automating entries and exits; order acceptance and actual fills are different states.")
+        if st.button("Refresh MegaBull order book & positions", key="refresh_megabull_reconciliation"):
+            try:
+                with st.spinner("Reconciling MegaBull paper account…"):
+                    st.session_state["megabull_reconciliation"] = {
+                        "orders": get_my_orders(api_key),
+                        "positions": get_my_positions(api_key),
+                        "checked_at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
+                    }
+            except Exception as reconcile_exc:
+                st.session_state["megabull_reconciliation_error"] = str(reconcile_exc)
+        if st.session_state.get("megabull_reconciliation_error"):
+            st.error(st.session_state.pop("megabull_reconciliation_error"))
+        reconciliation = st.session_state.get("megabull_reconciliation")
+        if reconciliation:
+            st.caption(f"Last successful reconciliation: {reconciliation['checked_at']}")
+            st.markdown("**Order-book response**")
+            st.json(reconciliation["orders"])
+            st.markdown("**Position response**")
+            st.json(reconciliation["positions"])
+            st.warning("Do not enable unattended execution based only on an order HTTP 200 response. We must identify MegaBull's exact filled-quantity, average-fill-price, pending, rejected and open-position fields from these responses first.")
+        else:
+            st.info("No reconciliation snapshot yet. Refresh to retrieve the actual order and position response shapes.")
 
     c1, c2, c3 = st.columns(3)
     with c1:
