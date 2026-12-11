@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
@@ -566,6 +566,36 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         h.metric("Budget remaining", f"₹{result['budget']-selected['Capital required']:,.2f}")
         st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • API fetch time {selected['Quote time']} IST • Horizon {result['horizon']*5} minutes")
         st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; actual IV, bid/ask spread, liquidity, slippage and charges can materially change outcomes. Suggested limit is an LTP-based paper reference, not an ask price or guaranteed fill.")
+
+        st.markdown("#### MegaBull order-acceptance test")
+        st.caption("This is a one-time manual test of the virtual order endpoint. It sends one LIMIT BUY for one complete lot using MegaBull virtual funds. It does not place a real broker order.")
+        readiness_now = st.session_state.get("megabull_readiness", {})
+        ready_now = all(readiness_now.get(k, {}).get("ok") for k in ("account", "orders", "positions"))
+        test_order_key = f"megabull_order_test_{selected['Token']}"
+        if not ready_now:
+            st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
+        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test"):
+            try:
+                with st.spinner("Submitting one virtual-money LIMIT order…"):
+                    live_positions = get_my_positions(api_key)
+                    # A non-empty positions response blocks this test; never add to an
+                    # existing position while validating the endpoint.
+                    pos_data = live_positions.get("data", live_positions) if isinstance(live_positions, dict) else live_positions
+                    if isinstance(pos_data, dict):
+                        pos_data = pos_data.get("content", pos_data.get("positions", []))
+                    if isinstance(pos_data, list) and len(pos_data) > 0:
+                        raise RuntimeError("A paper position already exists. This acceptance test is blocked to avoid adding exposure.")
+                    order_result = place_paper_limit_order(
+                        api_key, selected["Token"], int(selected["Lot size"]),
+                        float(selected["Suggested limit"])
+                    )
+                st.session_state[test_order_key] = order_result
+                st.success("MegaBull accepted the HTTP request. Check the returned order status below; acceptance is not proof of a fill.")
+            except Exception as order_exc:
+                st.error(str(order_exc))
+        if st.session_state.get(test_order_key):
+            st.json(st.session_state[test_order_key]["response"])
+            st.caption("If the response is unclear or the request timed out, inspect MegaBull's order book before attempting another submission. No automatic retry is performed.")
     st.download_button("Download option candidate ranking", options.to_csv(index=False),
         "india_trading_option_candidates.csv", "text/csv")
     st.caption("Market-data calls in this lab are GET-only. No order placement, modification or cancellation endpoints are called. Yahoo provides historical 5-minute candles; MegaBull supplies the current index and option LTP snapshots.")
