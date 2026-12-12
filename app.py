@@ -250,14 +250,14 @@ def page_dashboard():
     st.divider()
     st.caption("PAPER MODE ONLY • No live order placement • Verify prices independently before making any financial decision.")
 
-@st.fragment(run_every="30s")
+@st.fragment(run_every="60s")
 def page_scanner():
     st.subheader("Opening-range scanner · auto-refresh")
     raw = st.text_input("NSE symbols (comma-separated)", "RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS")
     minutes = st.selectbox("Opening range", [15, 30], index=0)
     rows = []
     symbols = list(dict.fromkeys(x.strip().upper() for x in raw.split(",") if x.strip()))
-    for symbol in symbols[:25]:
+    for symbol in symbols[:20]:
         d = load_data(symbol, "5d", "5m")
         result = orb_signal(d, minutes)
         if result is None:
@@ -270,7 +270,7 @@ def page_scanner():
                          "Latest candle": d.index[-1].strftime("%d %b %I:%M %p IST")})
     if rows:
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    st.caption("Auto-refreshes every 30 seconds while this workspace is open. Yahoo candles are cached for 20 seconds and may be delayed. Watchlist only (maximum 25 symbols), not a full-NSE scan. Signals use the latest available 5-minute candle.")
+    st.caption("Auto-refreshes every 60 seconds while this workspace is open. Yahoo candles are cached for 20 seconds and may be delayed. Watchlist only (maximum 25 symbols), not a full-NSE scan. Signals use the latest available 5-minute candle.")
 
 @st.fragment(run_every="15s")
 def page_entry_exit():
