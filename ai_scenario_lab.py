@@ -288,6 +288,36 @@ def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, d
     return ranked, best
 
 
+@st.fragment(run_every="30s")
+def _render_megabull_order_monitor(api_key):
+    """Continuously reconcile read-only order/position state while this page is open."""
+    with st.expander("Paper order & position monitor · auto-refresh", expanded=False):
+        st.caption("Read-only MegaBull reconciliation every 30 seconds while this workspace is open. No order is placed, modified or cancelled by this monitor.")
+        try:
+            with st.spinner("Refreshing MegaBull paper account…"):
+                snapshot = {
+                    "orders": get_my_orders(api_key),
+                    "positions": get_my_positions(api_key),
+                    "checked_at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
+                }
+            st.session_state["megabull_reconciliation"] = snapshot
+            st.session_state.pop("megabull_reconciliation_error", None)
+        except Exception as reconcile_exc:
+            st.session_state["megabull_reconciliation_error"] = str(reconcile_exc)
+        if st.session_state.get("megabull_reconciliation_error"):
+            st.warning("Latest reconciliation failed: " + st.session_state["megabull_reconciliation_error"])
+        reconciliation = st.session_state.get("megabull_reconciliation")
+        if reconciliation:
+            st.caption(f"Last successful reconciliation: {reconciliation['checked_at']}")
+            st.markdown("**Order-book response**")
+            st.json(reconciliation["orders"])
+            st.markdown("**Position response**")
+            st.json(reconciliation["positions"])
+            st.warning("Order acceptance is not proof of a fill. Unattended execution remains disabled until the exact filled-quantity, average-fill-price, pending, rejected and open-position fields are verified.")
+        else:
+            st.info("No successful reconciliation snapshot is available yet.")
+
+
 def _inside_regular_market_window():
     """Conservative NSE cash/F&O session window; exchange holidays are not verified."""
     now = datetime.now(IST)
@@ -447,30 +477,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         else:
             st.info("Run the read-only check first. The result will tell us whether your current MegaBull account can access its order and position APIs.")
 
-    with st.expander("Paper order & position monitor", expanded=False):
-        st.caption("Read-only reconciliation against MegaBull. This is the prerequisite for safely automating entries and exits; order acceptance and actual fills are different states.")
-        if st.button("Refresh MegaBull order book & positions", key="refresh_megabull_reconciliation"):
-            try:
-                with st.spinner("Reconciling MegaBull paper account…"):
-                    st.session_state["megabull_reconciliation"] = {
-                        "orders": get_my_orders(api_key),
-                        "positions": get_my_positions(api_key),
-                        "checked_at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
-                    }
-            except Exception as reconcile_exc:
-                st.session_state["megabull_reconciliation_error"] = str(reconcile_exc)
-        if st.session_state.get("megabull_reconciliation_error"):
-            st.error(st.session_state.pop("megabull_reconciliation_error"))
-        reconciliation = st.session_state.get("megabull_reconciliation")
-        if reconciliation:
-            st.caption(f"Last successful reconciliation: {reconciliation['checked_at']}")
-            st.markdown("**Order-book response**")
-            st.json(reconciliation["orders"])
-            st.markdown("**Position response**")
-            st.json(reconciliation["positions"])
-            st.warning("Do not enable unattended execution based only on an order HTTP 200 response. We must identify MegaBull's exact filled-quantity, average-fill-price, pending, rejected and open-position fields from these responses first.")
-        else:
-            st.info("No reconciliation snapshot yet. Refresh to retrieve the actual order and position response shapes.")
+    _render_megabull_order_monitor(api_key)
 
     c1, c2, c3 = st.columns(3)
     with c1:
