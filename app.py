@@ -299,8 +299,26 @@ def page_entry_exit():
     st.caption(f"Latest available Yahoo candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')} · screen refreshes every 15 seconds; Yahoo cache is 20 seconds.")
     st.caption("Long-only illustration. The default stop and target are planning rules, not a recommendation. Confirm liquidity, slippage and risk before any trade.")
 
+@st.fragment(run_every="15s")
+def render_live_reference_quote(symbol, title):
+    """Show the latest available Yahoo 1-minute reference snapshot."""
+    st.markdown(f"**{title} · live reference snapshot**")
+    data = load_yahoo_intraday(symbol) if symbol else pd.DataFrame()
+    if data.empty:
+        st.caption("Latest Yahoo reference quote unavailable.")
+        return
+    latest = float(data["Close"].iloc[-1])
+    previous = float(data["Close"].iloc[-2]) if len(data) > 1 else latest
+    change_pct = ((latest / previous) - 1) * 100 if previous else 0.0
+    a, b = st.columns([1, 2])
+    a.metric("Latest available price", f"₹{latest:,.2f}", f"{change_pct:+.2f}%")
+    b.caption(f"Candle timestamp: {data.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')} · Yahoo cache 20 seconds; not a verified exchange tick.")
+
+
 def page_risk():
     st.subheader("Position sizing & risk")
+    live_symbol = st.text_input("Live reference symbol", "NIFTY 50", key="risk_live_symbol")
+    render_live_reference_quote(live_symbol, "Risk Manager")
     c1, c2 = st.columns(2)
     capital = c1.number_input("Trading capital (₹)", min_value=0.0, value=1500.0, step=100.0)
     risk_pct = c2.number_input("Risk per trade (%)", min_value=0.01, max_value=10.0, value=0.75, step=0.05)
@@ -366,6 +384,8 @@ def backtest_orb(df, minutes=15):
 def page_time_machine():
     st.subheader("Time Machine — historical ORB replay")
     symbol = st.text_input("NSE symbol", "RELIANCE", key="tm_symbol")
+    render_live_reference_quote(symbol, "Time Machine")
+    st.caption("The live reference quote is separate from the historical backtest; it does not alter past trades or bootstrap results.")
     minutes = st.selectbox("Opening range", [15, 30], key="tm_minutes")
     sims = st.number_input("Bootstrap resamples", 1000, 50000, 10000, 1000)
     if st.button("Run historical replay", type="primary"):
