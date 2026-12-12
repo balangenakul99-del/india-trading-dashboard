@@ -413,7 +413,6 @@ def page_time_machine():
         st.caption("Bootstrap resamples the observed trades with replacement; it does not create independent market sessions or prove future performance. Yahoo intraday history is limited and data quality may vary.")
         st.download_button("Download trade results CSV", trades.to_csv(index=False), "time_machine_trades.csv", "text/csv")
 
-@st.fragment(run_every="15s")
 def page_paper():
     st.subheader("Paper trader · live mark-to-market")
     st.caption("Paper-only journal. Open positions are re-marked every 15 seconds from the latest available Yahoo candle. Stop/target exits are simulated at the observed candle close; this is not a guaranteed fill. Session records may be lost when the app restarts.")
@@ -435,6 +434,10 @@ def page_paper():
                 "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).isoformat(),
                 "Closed at": ""})
             st.success("Paper trade added.")
+    render_paper_trade_book()
+
+@st.fragment(run_every="15s")
+def render_paper_trade_book():
     if st.session_state.paper_trades:
         for i, trade in enumerate(st.session_state.paper_trades):
             with st.expander(f"{trade['Symbol']} — {trade['Status']}"):
@@ -474,8 +477,11 @@ def page_paper():
         st.download_button("Download paper journal CSV",
             pd.DataFrame(st.session_state.paper_trades).to_csv(index=False),
             "paper_journal.csv", "text/csv")
+    
+    @st.fragment(run_every="15s")
 
-@st.fragment(run_every="15s")
+
+
 def page_alerts():
     st.subheader("Live price alert monitor · auto-refresh")
     symbol = st.text_input("Symbol", "RELIANCE", key="alert_symbol")
