@@ -13,6 +13,7 @@ import streamlit as st
 import yfinance as yf
 from fno_auto import page_auto_fno
 from ai_scenario_lab import page_scenario_lab
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token
 from ui_theme import apply_theme
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -80,6 +81,22 @@ def load_yahoo_intraday(symbol):
     except Exception:
         return pd.DataFrame()
 
+@st.cache_data(ttl=12, show_spinner=False)
+def load_megabull_index_snapshot(api_key):
+    """Fetch current MegaBull index LTP snapshots; API has no exchange timestamp."""
+    master = get_instrument_master(api_key)
+    rows = []
+    for underlying, label in (("NIFTY", "NIFTY 50"), ("BANKNIFTY", "BANK NIFTY")):
+        try:
+            token = get_index_token(master, underlying)
+            quote = get_ltp(api_key, token)
+            rows.append({"Index": label, "LTP": float(quote["ltp"]),
+                         "Fetched at": quote["fetched_at"], "Token": token})
+        except Exception:
+            continue
+    return pd.DataFrame(rows)
+
+
 def render_yahoo_live_quotes():
     st.markdown("#### Yahoo Finance market snapshot")
     st.caption("Screen refreshes every 15 seconds; Yahoo requests are cached for 20 seconds to limit calls. Yahoo may update less frequently and is not a streaming feed.")
@@ -95,6 +112,21 @@ def render_yahoo_live_quotes():
                 pct = ((latest / previous) - 1) * 100 if previous else 0
                 st.metric(name, f"{latest:,.2f}", f"{pct:+.2f}%")
                 st.caption(d.index[-1].strftime("%d %b, %I:%M:%S %p IST"))
+
+    # When the user's free MegaBull key is configured, show a second LTP source.
+    # It is a REST snapshot, not a verified exchange-timestamped streaming feed.
+    api_key = get_megabull_api_key()
+    if api_key:
+        try:
+            snapshot = load_megabull_index_snapshot(api_key)
+            if not snapshot.empty:
+                st.markdown("**MegaBull index LTP snapshots**")
+                cols = st.columns(len(snapshot))
+                for col, (_, row) in zip(cols, snapshot.iterrows()):
+                    col.metric(str(row["Index"]), f"₹{float(row['LTP']):,.2f}")
+                    col.caption(f"API fetch: {row['Fetched at']} IST · no exchange timestamp")
+        except Exception as exc:
+            st.caption(f"MegaBull snapshot temporarily unavailable: {exc}")
 
 def latest_session(df):
     if df.empty:
@@ -218,27 +250,31 @@ def page_dashboard():
     st.divider()
     st.caption("PAPER MODE ONLY • No live order placement • Verify prices independently before making any financial decision.")
 
+@st.fragment(run_every="30s")
 def page_scanner():
-    st.subheader("Opening-range scanner")
+    st.subheader("Opening-range scanner · auto-refresh")
     raw = st.text_input("NSE symbols (comma-separated)", "RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS")
     minutes = st.selectbox("Opening range", [15, 30], index=0)
-    if st.button("Scan now", type="primary"):
-        rows = []
-        for symbol in [x.strip().upper() for x in raw.split(",") if x.strip()]:
-            d = load_data(symbol, "5d", "5m")
-            result = orb_signal(d, minutes)
-            if result is None:
-                rows.append({"Symbol": symbol, "Status": "Insufficient opening-range data"})
-            else:
-                rows.append({"Symbol": symbol, "Status": result["status"],
-                             "OR High": round(result["high"], 2), "OR Low": round(result["low"], 2),
-                             "Last Close": round(result.get("last_close", float("nan")), 2)})
-        if rows:
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    st.caption("This is a watchlist scanner, not a full NSE-wide scan. A signal requires a completed 5-minute candle closing above the opening-range high.")
+    rows = []
+    symbols = list(dict.fromkeys(x.strip().upper() for x in raw.split(",") if x.strip()))
+    for symbol in symbols[:25]:
+        d = load_data(symbol, "5d", "5m")
+        result = orb_signal(d, minutes)
+        if result is None:
+            rows.append({"Symbol": symbol, "Status": "Insufficient opening-range data",
+                         "Latest candle": "Unavailable"})
+        else:
+            rows.append({"Symbol": symbol, "Status": result["status"],
+                         "OR High": round(result["high"], 2), "OR Low": round(result["low"], 2),
+                         "Last Close": round(result.get("last_close", float("nan")), 2),
+                         "Latest candle": d.index[-1].strftime("%d %b %I:%M %p IST")})
+    if rows:
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.caption("Auto-refreshes every 30 seconds while this workspace is open. Yahoo candles are cached for 20 seconds and may be delayed. Watchlist only (maximum 25 symbols), not a full-NSE scan. Signals use the latest available 5-minute candle.")
 
+@st.fragment(run_every="15s")
 def page_entry_exit():
-    st.subheader("Entry & exit planner")
+    st.subheader("Entry & exit planner · auto-refresh")
     symbol = st.text_input("NSE symbol", "RELIANCE", key="plan_symbol")
     minutes = st.selectbox("Opening-range minutes", [15, 30], key="plan_minutes")
     d = load_data(symbol, "5d", "5m")
@@ -260,12 +296,13 @@ def page_entry_exit():
         st.write(f"Default target (2R): **{target:.2f}**")
     else:
         st.info("No confirmed long breakout at the latest completed candle.")
+    st.caption(f"Latest available Yahoo candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')} · screen refreshes every 15 seconds; Yahoo cache is 20 seconds.")
     st.caption("Long-only illustration. The default stop and target are planning rules, not a recommendation. Confirm liquidity, slippage and risk before any trade.")
 
 def page_risk():
     st.subheader("Position sizing & risk")
     c1, c2 = st.columns(2)
-    capital = c1.number_input("Trading capital (₹)", min_value=0.0, value=200000.0, step=10000.0)
+    capital = c1.number_input("Trading capital (₹)", min_value=0.0, value=1500.0, step=100.0)
     risk_pct = c2.number_input("Risk per trade (%)", min_value=0.01, max_value=10.0, value=0.75, step=0.05)
     c3, c4 = st.columns(2)
     entry = c3.number_input("Entry price (₹)", min_value=0.01, value=1000.0, step=1.0)
@@ -280,7 +317,9 @@ def page_risk():
     st.write(f"Risk budget: **{money(risk_budget)}**")
     st.write(f"Estimated position value: **{money(qty * entry)}**")
     st.write(f"Planned loss at stop (before costs/slippage): **{money(qty * per_share)}**")
-    st.caption("This calculator does not include brokerage, taxes, slippage, lot sizes or portfolio correlation. Apply your own daily loss cap.")
+    st.metric("Capital utilisation", f"{(qty * entry / capital * 100):.1f}%" if capital > 0 else "—")
+    st.metric("Within capital budget", "YES" if qty * entry <= capital else "NO")
+    st.caption("Default capital is ₹1,500 as a paper-planning example. This is a cash-share calculator, not an F&O lot calculator. It excludes brokerage, taxes, slippage, lot sizes and portfolio correlation.")
 
 def backtest_orb(df, minutes=15):
     if df.empty:
@@ -354,9 +393,10 @@ def page_time_machine():
         st.caption("Bootstrap resamples the observed trades with replacement; it does not create independent market sessions or prove future performance. Yahoo intraday history is limited and data quality may vary.")
         st.download_button("Download trade results CSV", trades.to_csv(index=False), "time_machine_trades.csv", "text/csv")
 
+@st.fragment(run_every="15s")
 def page_paper():
-    st.subheader("Paper trader")
-    st.caption("Manual simulation only. Trades are held in this browser session and may be lost when the hosted app sleeps or restarts.")
+    st.subheader("Paper trader · live mark-to-market")
+    st.caption("Paper-only journal. Open positions are re-marked every 15 seconds from the latest available Yahoo candle. Stop/target exits are simulated at the observed candle close; this is not a guaranteed fill. Session records may be lost when the app restarts.")
     if "paper_trades" not in st.session_state:
         st.session_state.paper_trades = []
     with st.form("paper_form"):
@@ -371,7 +411,9 @@ def page_paper():
             st.error("For a long trade, require stop < entry < target.")
         else:
             st.session_state.paper_trades.append({"Symbol": symbol, "Entry": entry, "Stop": stop,
-                "Target": target, "Qty": int(qty), "Status": "OPEN", "Exit": None})
+                "Target": target, "Qty": int(qty), "Status": "OPEN", "Exit": None,
+                "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
+                "Closed at": ""})
             st.success("Paper trade added.")
     if st.session_state.paper_trades:
         for i, trade in enumerate(st.session_state.paper_trades):
@@ -381,32 +423,51 @@ def page_paper():
                     d = load_data(trade["Symbol"], "1d", "1m")
                     quote = float(d.Close.iloc[-1]) if not d.empty else None
                     if quote is not None:
-                        st.metric("Latest available price", f"₹{quote:.2f}",
-                                  f"{(quote-trade['Entry'])*trade['Qty']:+,.2f} unrealised P/L")
-                    if st.button("Close at latest available price", key=f"close_{i}"):
+                        trade["Mark"] = quote
+                        pnl = (quote - float(trade["Entry"])) * int(trade["Qty"])
+                        st.metric("Latest available price", f"₹{quote:.2f}", f"{pnl:+,.2f} unrealised P/L")
+                        # Close only on an observed candle close crossing the level.
+                        # If a candle gaps beyond a level, the observed close is used.
+                        reason = "Stop triggered on observed close" if quote <= float(trade["Stop"]) else (
+                            "Target triggered on observed close" if quote >= float(trade["Target"]) else "")
+                        if reason:
+                            trade["Status"] = "CLOSED"
+                            trade["Exit"] = quote
+                            trade["Exit reason"] = reason
+                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
+                            st.warning(f"Paper exit recorded: {reason} at ₹{quote:.2f}.")
+                        else:
+                            st.caption(f"Latest candle: {d.index[-1].strftime('%d %b %I:%M %p IST')}")
+                    if trade["Status"] == "OPEN" and st.button("Close at latest available price", key=f"close_{i}"):
                         if quote is not None:
-                            st.session_state.paper_trades[i]["Status"] = "CLOSED"
-                            st.session_state.paper_trades[i]["Exit"] = quote
+                            trade["Status"] = "CLOSED"
+                            trade["Exit"] = quote
+                            trade["Exit reason"] = "Manual paper close"
+                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
                             st.rerun()
         st.download_button("Download paper journal CSV",
             pd.DataFrame(st.session_state.paper_trades).to_csv(index=False),
             "paper_journal.csv", "text/csv")
 
+@st.fragment(run_every="15s")
 def page_alerts():
-    st.subheader("Price alert checker")
+    st.subheader("Live price alert monitor · auto-refresh")
     symbol = st.text_input("Symbol", "RELIANCE", key="alert_symbol")
     level = st.number_input("Alert price (₹)", min_value=0.0, value=1000.0)
     direction = st.radio("Alert when price is", ["Above or equal to", "Below or equal to"], horizontal=True)
-    if st.button("Check alert now"):
-        d = load_data(symbol, "1d", "1m")
-        if d.empty:
-            st.warning("No quote available.")
+    d = load_data(symbol, "1d", "1m")
+    if d.empty:
+        st.warning("No quote available from Yahoo right now.")
+    else:
+        price = float(d.Close.iloc[-1])
+        hit = price >= level if direction.startswith("Above") else price <= level
+        st.metric("Latest available price", f"₹{price:.2f}", f"Alert level ₹{level:,.2f}")
+        st.caption(f"Latest available candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')}")
+        if hit:
+            st.success("ALERT CONDITION MET")
         else:
-            price = float(d.Close.iloc[-1])
-            st.metric("Latest available price", f"₹{price:.2f}")
-            hit = price >= level if direction.startswith("Above") else price <= level
-            st.success("Condition met.") if hit else st.info("Condition not met.")
-    st.caption("This checks only when you press the button. It does not run continuously or send push notifications.")
+            st.info("Condition not met yet.")
+    st.caption("Checks every 15 seconds while this workspace is open; Yahoo is cached for 20 seconds and is not a guaranteed real-time feed. No background execution or push notification when the app is closed.")
 
 @st.cache_data(ttl=300, show_spinner=False)
 def research_market_snapshot():
@@ -439,7 +500,7 @@ def research_market_snapshot():
     return pd.DataFrame(rows)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=120, show_spinner=False)
 def research_news_feed(symbol_query=""):
     """Read public RSS headlines; cache briefly and retain source links/timestamps."""
     import xml.etree.ElementTree as ET
@@ -618,10 +679,10 @@ def research_headline_theme(title):
     return "General market / company news", "Check the named securities and sector peers; price confirmation is required"
 
 
-@st.fragment(run_every="5m")
+@st.fragment(run_every="60s")
 def page_research():
     st.subheader("Market Behaviour & Reaction Centre")
-    st.caption("The aim is to explain price action and participation—not just list headlines. Refreshes about every five minutes while this page is open.")
+    st.caption("The aim is to explain price action and participation—not just list headlines. Intraday indicators refresh every minute while this page is open; RSS headlines are cached for two minutes.")
     st.warning("Research and paper-trading context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
 
     symbol = st.text_input("Stock / index news focus", "NIFTY 50", key="research_symbol").strip().upper()
