@@ -412,7 +412,7 @@ def page_paper():
         else:
             st.session_state.paper_trades.append({"Symbol": symbol, "Entry": entry, "Stop": stop,
                 "Target": target, "Qty": int(qty), "Status": "OPEN", "Exit": None,
-                "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
+                "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).isoformat(),
                 "Closed at": ""})
             st.success("Paper trade added.")
     if st.session_state.paper_trades:
@@ -428,14 +428,20 @@ def page_paper():
                         st.metric("Latest available price", f"₹{quote:.2f}", f"{pnl:+,.2f} unrealised P/L")
                         # Close only on an observed candle close crossing the level.
                         # If a candle gaps beyond a level, the observed close is used.
-                        reason = "Stop triggered on observed close" if quote <= float(trade["Stop"]) else (
-                            "Target triggered on observed close" if quote >= float(trade["Target"]) else "")
+                        opened_at = pd.to_datetime(trade.get("Opened at"), errors="coerce")
+                        candle_is_newer_than_entry = pd.notna(opened_at) and d.index[-1] > opened_at
+                        reason = ""
+                        if candle_is_newer_than_entry:
+                            reason = "Stop triggered on observed close" if quote <= float(trade["Stop"]) else (
+                                "Target triggered on observed close" if quote >= float(trade["Target"]) else "")
                         if reason:
                             trade["Status"] = "CLOSED"
                             trade["Exit"] = quote
                             trade["Exit reason"] = reason
                             trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
                             st.warning(f"Paper exit recorded: {reason} at ₹{quote:.2f}.")
+                        elif not candle_is_newer_than_entry:
+                            st.caption("Waiting for a price candle newer than this paper entry before automatic stop/target checks.")
                         else:
                             st.caption(f"Latest candle: {d.index[-1].strftime('%d %b %I:%M %p IST')}")
                     if trade["Status"] == "OPEN" and st.button("Close at latest available price", key=f"close_{i}"):
