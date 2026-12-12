@@ -1,6 +1,6 @@
 # India Trading Desk
 
-A responsive Streamlit web app for Indian-market research, opening-range breakout monitoring, risk sizing, historical replay and paper-trade journaling.
+A free-to-host Streamlit workspace for Indian-market research, technical analysis, F&O scenario modelling and **paper-only** trade tracking.
 
 ## Run locally
 
@@ -16,78 +16,73 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Deploy free with Streamlit Community Cloud
+## Free deployment
 
 1. Open https://share.streamlit.io/ and sign in with GitHub.
-2. Choose **New app** and select this repository.
-3. Set branch to `main`, main file to `app.py`.
-4. Deploy. The app URL will be shareable and responsive on Android.
+2. Select this repository, branch `main`, and main file `app.py`.
+3. Deploy. GitHub pushes trigger Streamlit Community Cloud redeployment.
 
-## Included workspaces
+Streamlit Community Cloud is free but not always-on: apps can hibernate after 12 hours without traffic. A visitor can wake the app. The app also cannot run its page refresh loops while nobody has it open. See the [official app-management and hibernation documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app).
 
-- Dashboard: NIFTY 50, BANK NIFTY and SENSEX overview.
-- Market Scanner: user-supplied NSE watchlist and opening-range status.
-- F&O Desk: futures exposure/risk calculator, editable manual option-chain snapshot, approximate Black–Scholes Greeks, multi-leg option expiry payoff builder, and session-only F&O paper positions.
-- Entry & Exit: opening-range levels and illustrative stop/target.
-- Time Machine: available Yahoo 5-minute history replay and bootstrap summary.
-- Risk Manager: position sizing by capital and risk budget.
-- Paper Trader: session-only simulated journal.
-- Alerts: manual price-condition check.
-- Market Research: evidence checklist and downloadable notes.
+## Workspaces
 
-## Important limitations
+- **Dashboard** — NIFTY 50, BANK NIFTY and SENSEX snapshots, watchlist chart, session clock and optional MegaBull index LTP snapshots.
+- **Market Scanner** — opening-range breakout scan for up to 25 user-entered NSE symbols; auto-refreshes while open.
+- **F&O Desk** — futures calculator, manual option-chain editor, approximate Black–Scholes Greeks, multi-leg expiry payoff builder, session paper book, optional Angel One read-only market data and Angel One quote-backed paper engine.
+- **Entry & Exit** — opening-range levels, illustrative stop/target and automatic refresh.
+- **Time Machine** — historical 5-minute opening-range replay and bootstrap resampling of observed trades. This is historical research, not a live forecast.
+- **AI Scenario Lab** — 1,000 historical-return scenario paths, multi-timeframe technical analysis, indicator-led reference path, MegaBull index/option LTP snapshots, wide strike affordability scan, selected-option live snapshot chart and paper-order monitoring.
+- **Risk Manager** — cash-share position sizing by capital and risk budget; default example capital is ₹1,500.
+- **Paper Trader** — manual paper entries, automatic mark-to-market, simulated close when an observed Yahoo candle close crosses stop/target, and CSV export.
+- **Alerts** — price-threshold monitor that checks every 15 seconds while the workspace is open.
+- **Market Research** — index/sector proxies, intraday trend and momentum, RSS headlines, market-reaction context and conditional scenarios.
 
-- Research and simulation only. There is no broker integration and no live order placement.
-- Yahoo Finance data can be delayed, incomplete, rate-limited or unavailable. Intraday history is limited.
-- The scanner checks only symbols entered by the user; it is not a full-market NSE scan.
-- The F&O workspace does not fetch a verified live NSE derivatives feed. Option-chain values, option premiums, lot sizes and futures margin inputs are manually entered. Black–Scholes Greeks are approximate estimates, and the payoff builder models expiry payoff before costs and taxes.
-- The Time Machine uses a simple long-only opening-range breakout model. Bootstrap results resample observed trades and are not independent market observations.
-- Paper-trade records are stored in Streamlit session state and may disappear when the app restarts or sleeps. Download the CSV journal to keep a copy.
-- Alerts are checked on demand; they do not run in the background or send push notifications.
-- Validate all calculations, costs, taxes, liquidity and exchange rules independently before using any trading decision.
+## Data sources and freshness
 
-This project is not investment advice.
+### Yahoo Finance
 
-## Angel One SmartAPI (read-only F&O data)
+Yahoo Finance / yfinance provides index and NSE-symbol reference prices and historical intraday candles. The app caches most intraday candles for 20 seconds. Refreshing a screen every 15 seconds does not mean Yahoo publishes a new price every 15 seconds. Data may be delayed, incomplete, rate-limited or unavailable. It is not an exchange-grade streaming or execution feed.
 
-The F&O Desk includes an optional Angel One SmartAPI connector. It calls only:
-- Login/session authentication
-- The daily instrument master file
-- FULL market quotes for selected NFO contract tokens
-- Option Greeks and IV
-- Broker PCR and OI-buildup analytics
+### MegaBull
 
-The option-chain table is assembled by joining the instrument master to batched FULL quote responses; SmartAPI documentation does not describe a single native full option-chain endpoint. The current app fetches on-demand REST snapshots, not a continuously running WebSocket stream. Displayed-range PCR and highest displayed Call/Put OI strikes are limited to the selected strike window.
+The AI Scenario Lab and Dashboard can use the user's MegaBull API key from Streamlit Secrets:
 
-### Connecting safely
-1. Create a SmartAPI application/API key in the Angel One SmartAPI developer portal and enable the market-data access needed for quotes/Greeks. Prefer a market-data-only key if the portal offers that key type.
-2. In Streamlit Community Cloud, open the app's **Manage app → Settings → Secrets** and optionally add:
-   `ANGEL_API_KEY = "your_api_key"`
-3. Open **F&O Desk → Angel One Live Data**. Enter your client code, MPIN and current 6-digit TOTP directly in the app's login form.
-4. Do not send API keys, MPINs, TOTP codes, JWTs or feed tokens in chat, GitHub issues, source files or screenshots.
+```toml
+MEGABULL_API_KEY = "your_key"
+```
 
-The app keeps the API key and session tokens in Streamlit session memory; MPIN and TOTP are not written to a file. Disconnect the session when finished. Streamlit Community Cloud is a shared hosted environment and its outbound IP may not suit every SmartAPI account/configuration. If authentication or broker network policy blocks the hosted app, use a local Windows-hosted deployment for the broker connection rather than disabling security controls.
+The app reads this secret at runtime and does not print it. MegaBull's LTP endpoint returns a price but no exchange-feed timestamp; the app therefore labels the displayed time as the local API fetch time. These are REST snapshots, not verified zero-delay ticks or a WebSocket feed.
 
-### Paper-trading safeguards
-- Paper trades can be created from a fetched option-chain snapshot and linked positions can be marked when a new snapshot is fetched.
-- Paper trades are simulations only; no broker order endpoints are called.
-- Session storage is temporary. Download the paper journal regularly.
-- Verify quotes, expiry, lot size, tick size and timestamps with Angel One before using the figures for decisions.
+The Scenario Lab uses MegaBull instrument tokens and LTP snapshots to compare option contracts. It simulates option values with Black–Scholes and constant IV. It does not model the full IV surface, bid/ask spread, depth, queue position, slippage or guaranteed fills. A suggested limit derived from LTP is not an ask price.
 
-## Yahoo Finance market data and refresh behaviour
+### Angel One SmartAPI
 
-The Dashboard and F&O Desk show Yahoo Finance index snapshots (NIFTY 50, BANK NIFTY and SENSEX) and the Dashboard supports an NSE-symbol 1-minute chart. Streamlit refreshes these displayed sections every 30 seconds while the page is open. The app polls Yahoo Finance on that cadence, with a short cache to reduce repeat requests; this does **not** guarantee a new Yahoo quote every 30 seconds or exchange-grade streaming. Yahoo's published exchange coverage lists NSE (.NS) as real-time, but individual instruments and yfinance responses can vary. Treat the returned timestamp as authoritative and do not use this feed as an execution price. Yahoo's terms state that its data is informational and not intended for trading or investing; do not redistribute Yahoo data. See Yahoo's [exchange coverage and delay information](https://in.help.yahoo.com/kb/SLN2310.html).
+The F&O Desk optionally connects to Angel One for read-only market data: login, instrument master, FULL quotes, option Greeks, PCR and OI buildup. It does not call Angel One place-order, modify-order or cancel-order endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
 
-Yahoo/yfinance is not a dependable complete NSE F&O option-chain/OI feed. The app therefore does not fabricate option premiums, OI, PCR, or Greeks from index prices. Use a timestamped permitted snapshot/import for option-chain analysis. All trades remain paper-only.
+The separate Angel One AI Auto Paper engine uses Angel One option quotes and Yahoo underlying candles for simulated entries/exits. It runs only while the F&O Desk workspace is open and refreshes. It is not an always-on process.
 
-## Automatic F&O paper engine
+## Paper-trading safety
 
-The F&O Desk includes an **AI Auto Paper** workspace:
-- Free 5-minute Yahoo Finance index data drives a transparent EMA 9/21 crossover research strategy.
-- The automated options mode currently supports NIFTY and BANKNIFTY index options. It uses Angel One SmartAPI read-only FULL quotes for actual NFO option-contract premiums, with Yahoo Finance 5-minute underlying candles for EMA signals. Yahoo is not used as the option-premium source.
-- Options are BUY-only (bullish signal buys nearest-ATM CE; bearish signal buys nearest-ATM PE), one lot at a time, with premium-funded risk, 30% premium stop, 50% premium target, estimated costs, stale-quote rejection and end-of-day/expiry-day square-off.
-- Risk sizing is capped by the configured risk budget and available virtual balance. The current option engine uses Angel One's current instrument master for strike, expiry, token and lot size.
-- A research-only Random Forest evaluation becomes available after at least 50 closed trades. It is not allowed to control entries.
-- SQLite records persist across ordinary reruns, but Streamlit Community Cloud storage can be reset when the service restarts/redeploys. Download the CSV ledger regularly.
+- The project is **paper-only**. Do not add live broker order endpoints.
+- The Scenario Lab has a manually clicked, one-lot MegaBull virtual LIMIT-order acceptance test. This is not unattended automatic execution; acceptance is not proof of a fill.
+- The order/position monitor is intended to reconcile the exact provider response schema before any automated order management is considered.
+- The personal Scenario Lab budget is configured around ₹1,500 unless changed by the user. MegaBull's virtual account balance is not the user's personal budget.
+- Whole option lots must fit the configured premium allocation. Costs, taxes and slippage may make the real-world amount higher.
+- Simulated probabilities and projected paths are model outputs, not calibrated guarantees or investment advice.
 
-The engine runs only while the F&O Desk workspace is open and Streamlit is refreshing it. It is **not** an always-on server process; a sleeping app, missing Yahoo data, or a stale quote pauses new decisions. An Angel One SmartAPI session is required for option quotes; static IP is required for API order execution, not for the read-only market-data endpoints used here. No broker order-placement endpoints are present in this engine. The Angel One session must be connected in the Angel One Live Data tab before option simulation can run.
+## Persistence and uptime
+
+Streamlit session state and the local SQLite file used by the Angel One paper engine may be reset when Community Cloud restarts or redeploys the app. Export CSV ledgers regularly. The app's auto-refresh features work only while the relevant workspace is open; they do not run in the background after the browser closes or the app hibernates.
+
+## Limitations
+
+- The scanner is a user watchlist, not a full-market NSE scan.
+- Tracked-sector breadth is a small Yahoo sector-index proxy, not official NSE advances/declines.
+- RSS headline classification uses keyword themes and does not prove causation or measure trader sentiment.
+- The Time Machine uses a simple long-only opening-range breakout rule. Bootstrap resampling does not create new independent market observations.
+- Technical analysis is rule-based OHLCV analysis, not visual chart recognition.
+- The option scenario model assumes constant IV and simplified pricing; it does not include a full volatility surface or order-book/liquidity model.
+- Stop/target exits in the generic Paper Trader are simulated at an observed candle close, not guaranteed stop-market fills.
+- Auto-refresh is not background execution. No page refresh loop runs when the app is closed or sleeping.
+
+This project is for research and education, not investment advice. Verify contract specifications, prices, lot sizes, expiry, liquidity, costs and exchange rules independently.
