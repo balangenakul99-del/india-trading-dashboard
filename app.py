@@ -478,10 +478,7 @@ def render_paper_trade_book():
             pd.DataFrame(st.session_state.paper_trades).to_csv(index=False),
             "paper_journal.csv", "text/csv")
     
-    @st.fragment(run_every="15s")
-
-
-
+@st.fragment(run_every="15s")
 def page_alerts():
     st.subheader("Live price alert monitor · auto-refresh")
     symbol = st.text_input("Symbol", "RELIANCE", key="alert_symbol")
