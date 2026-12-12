@@ -1186,9 +1186,10 @@ def page_fno():
     st.subheader("F&O Desk — Futures and Options")
     st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No live order placement.")
     futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab, auto_tab = st.tabs(
-        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "AI Auto Paper"])
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "Angel One Auto Paper"])
 
     with auto_tab:
+        st.caption("Angel One quote-backed local paper engine. It requires an active read-only Angel One session; it does not place broker orders. For MegaBull option LTPs, 1,000-scenario ranking and the virtual order monitor, use AI Scenario Lab.")
         page_auto_fno(load_data, angel_instrument_master, angel_full_quotes)
 
     with angel_tab:
