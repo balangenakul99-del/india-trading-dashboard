@@ -43,7 +43,7 @@ def test_candidate_ranking_requires_verified_contract_specs_and_budget():
     assert len(ranked) == 1
     assert ranked.iloc[0]["Lot size"] == 10
     assert ranked.iloc[0]["Exchange timestamp"] is None
-    assert ranked.iloc[0]["Exchange timestamp verified"] is False
+    assert bool(ranked.iloc[0]["Exchange timestamp verified"]) is False
     assert ranked.iloc[0]["Capital required"] == 1000
     assert selected is None or selected["Option"] == "NIFTY26DEC25000CE"
 
