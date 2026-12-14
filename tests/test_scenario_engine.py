@@ -21,6 +21,17 @@ def test_scenario_paths_are_reproducible_and_positive():
     assert meta_a["sample_count"] == meta_b["sample_count"]
 
 
+def test_scenario_rejects_unbounded_dimensions():
+    frame = history()
+    for kwargs in ({"scenario_count": 10001}, {"horizon_bars": 79}):
+        try:
+            generate_paths(frame, **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Oversized scenario requests must be rejected")
+
+
 def test_scenario_rejects_insufficient_history():
     try:
         generate_paths(history(20))
