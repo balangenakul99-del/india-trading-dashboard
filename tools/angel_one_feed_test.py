@@ -1,10 +1,13 @@
 """Local Angel One SmartAPI login + read-only WebSocket smoke test."""
 from __future__ import annotations
 import getpass, socket, uuid
+from pathlib import Path
+import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import pyotp
 import requests
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.angel_websocket import AngelOneWebSocketClient, MODE_LTP
 
 IST = ZoneInfo("Asia/Kolkata")
