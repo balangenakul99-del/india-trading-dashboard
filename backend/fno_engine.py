@@ -37,6 +37,8 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             "reasons": ["No option candidate was supplied."],
             "technical": technical,
             "scenario_meta": None,
+            "paper_only": True,
+            "order_submitted": False,
         }
     try:
         paths, scenario_meta = generate_paths(
