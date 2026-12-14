@@ -79,3 +79,13 @@ def test_fractional_open_position_count_is_invalid():
     )
     assert not result["allowed"]
     assert any("Open-position count" in reason for reason in result["reasons"])
+
+
+def test_decision_gate_requires_known_open_position_count():
+    result = assess_option_candidate(
+        technical={"available": True, "bias": "CE bias"},
+        option_type="CE", expected_return=0.08, profitable_probability=0.60,
+        premium=10, lot_size=65, capital=1500, deployment_fraction=0.90,
+    )
+    assert result["decision"] == "NO_TRADE"
+    assert any("Open-position count" in reason for reason in result["reasons"])
