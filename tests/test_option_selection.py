@@ -31,6 +31,11 @@ def test_black_scholes_and_implied_volatility_round_trip():
     assert iv == pytest.approx(0.20, rel=1e-4)
 
 
+def test_implied_volatility_rejects_unrepresentable_market_premium():
+    # A call premium cannot exceed the underlying spot in the Black-Scholes model.
+    assert implied_volatility(26000, 25000, 25000, 0.05, "CE") is None
+
+
 def test_candidate_ranking_requires_verified_contract_specs_and_budget():
     ranked, selected = rank_option_candidates(
         _paths(), 25000, _rows(), 5, budget=1500, deploy_pct=90, now=_now()
