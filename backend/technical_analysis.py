@@ -7,11 +7,23 @@ def prepare_candles(df):
     if df is None or df.empty:
         return pd.DataFrame()
     x = df.copy()
+    if isinstance(x.index, pd.DatetimeIndex):
+        x = x.sort_index()
+        x = x[~x.index.duplicated(keep="last")]
     for col in ("Open", "High", "Low", "Close", "Volume"):
         if col not in x:
             x[col] = 0.0
         x[col] = pd.to_numeric(x[col], errors="coerce")
     x = x.dropna(subset=["Open", "High", "Low", "Close"])
+    # Reject malformed or non-positive OHLC bars instead of allowing them to
+    # contaminate indicators and downstream scenario paths.
+    valid_ohlc = (
+        (x[["Open", "High", "Low", "Close"]] > 0).all(axis=1)
+        & (x["High"] >= x[["Open", "Low", "Close"]].max(axis=1))
+        & (x["Low"] <= x[["Open", "High", "Close"]].min(axis=1))
+    )
+    x = x.loc[valid_ohlc].copy()
+    x["Volume"] = x["Volume"].where(x["Volume"] >= 0, np.nan)
     if len(x) < 30:
         return pd.DataFrame()
     close = x["Close"]
@@ -22,7 +34,12 @@ def prepare_candles(df):
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, np.nan)
-    x["RSI 14"] = 100 - 100 / (1 + rs)
+    rsi = 100 - 100 / (1 + rs)
+    # Explicitly handle zero-loss and flat windows; otherwise a persistent
+    # uptrend incorrectly becomes NaN and is later treated as neutral RSI 50.
+    rsi = rsi.where(loss != 0, np.where(gain > 0, 100.0, 50.0))
+    rsi = rsi.where(gain != 0, np.where(loss > 0, 0.0, 50.0))
+    x["RSI 14"] = rsi
     macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
     x["MACD"] = macd
     x["MACD signal"] = macd.ewm(span=9, adjust=False).mean()
