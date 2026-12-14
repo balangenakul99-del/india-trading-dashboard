@@ -5,6 +5,8 @@ This adapter is read-only and never creates orders or infers missing contract da
 """
 from __future__ import annotations
 
+import math
+
 import pandas as pd
 
 from backend.angel_stream import classify_tick_freshness
@@ -72,7 +74,7 @@ def fresh_option_rows(master, ticks, underlying, expiry_date, *, now=None):
             lot = float(contract["lot_size"])
             tick_size = float(contract["tick_size"])
             strike = float(contract["strike_num"])
-            if lot <= 0 or not lot.is_integer() or tick_size <= 0 or strike <= 0:
+            if (not math.isfinite(lot) or lot <= 0 or not lot.is_integer()\n                    or not math.isfinite(tick_size) or tick_size <= 0\n                    or not math.isfinite(strike) or strike <= 0):
                 raise ValueError("Invalid lot size, tick size or strike in instrument master.")
             tick = tick_by_token.get(token)
             if tick is None:
