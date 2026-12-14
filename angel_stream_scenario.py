@@ -42,7 +42,11 @@ def render_angel_stream_fno_research(load_data):
         option_master["expiry_dt"] = pd.to_datetime(
             option_master["expiry"], format="%d%b%Y", errors="coerce"
         )
-        expiries = sorted(option_master["expiry_dt"].dropna().dt.date.unique().tolist())
+        today = datetime.now(IST).date()
+        expiries = sorted(
+            day for day in option_master["expiry_dt"].dropna().dt.date.unique().tolist()
+            if day >= today
+        )
         if not expiries:
             st.warning("No valid unexpired index-option expiries exist in the loaded Angel One master.")
             return
@@ -103,13 +107,23 @@ def render_angel_stream_fno_research(load_data):
                     "underlying": underlying,
                     "expiry": str(expiry),
                     "analysed_at": now.isoformat(),
+                    "budget": float(budget),
+                    "deployment_pct": int(deploy),
+                    "horizon_bars": int(horizon),
                 }
             except Exception as exc:
                 st.session_state.pop("angel_stream_scenario_result", None)
                 st.error(f"Angel One analysis stopped safely: {type(exc).__name__}: {exc}")
 
         saved = st.session_state.get("angel_stream_scenario_result")
-        if not saved or saved.get("underlying") != underlying or saved.get("expiry") != str(expiry):
+        if (
+            not saved
+            or saved.get("underlying") != underlying
+            or saved.get("expiry") != str(expiry)
+            or saved.get("budget") != float(budget)
+            or saved.get("deployment_pct") != int(deploy)
+            or saved.get("horizon_bars") != int(horizon)
+        ):
             st.info("Subscribe fresh CE/PE contracts in the Angel One page, then run the analysis.")
             return
         result = saved["result"]
