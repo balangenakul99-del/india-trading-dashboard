@@ -31,7 +31,7 @@ def _positive_integer(value, label):
 def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
                          deployment_fraction=MAX_DEPLOYMENT_FRACTION,
                          premium=None, lot_size=None, lots=1,
-                         open_positions=0, quote_fetched_at=None,
+                         open_positions=None, quote_fetched_at=None,
                          exchange_timestamp_verified=False, now=None,
                          is_paper=True):
     """Validate an entry; never places an order. Missing evidence blocks entry.
