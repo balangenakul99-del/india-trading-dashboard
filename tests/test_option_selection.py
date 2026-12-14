@@ -67,3 +67,15 @@ def test_candidate_rejects_stale_local_quote_fetch_time():
     rows.loc[0, "quote_time"] = "2026-12-14T10:58:00+05:30"
     with pytest.raises(ValueError, match="No option passed"):
         rank_option_candidates(_paths(), 25000, rows, 5, now=_now())
+
+
+
+def test_candidate_preserves_verified_exchange_timestamp_metadata():
+    rows = _rows()
+    rows["exchange_timestamp"] = "2026-12-14T10:59:55+05:30"
+    rows["exchange_timestamp_verified"] = True
+    ranked, _ = rank_option_candidates(
+        _paths(), 25000, rows, 5, budget=1500, deploy_pct=90, now=_now()
+    )
+    assert ranked.iloc[0]["Exchange timestamp"] == "2026-12-14T10:59:55+05:30"
+    assert bool(ranked.iloc[0]["Exchange timestamp verified"]) is True
