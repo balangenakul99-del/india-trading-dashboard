@@ -44,7 +44,7 @@ def test_fresh_option_tick_maps_to_contract_with_exchange_timestamp():
     )
     assert not rejected
     assert rows.iloc[0]["lot_size"] == 65
-    assert bool(rows.iloc[0]["exchange_time_verified"]) is True
+    assert bool(rows.iloc[0]["exchange_timestamp_verified"]) is True
     assert rows.iloc[0]["exchange_timestamp"] == "2026-12-14T11:00:00+05:30"
 
 
@@ -67,3 +67,11 @@ def test_unverified_option_tick_is_rejected():
     tick["exchange_time_verified"] = False
     with pytest.raises(ValueError, match="No fresh verified"):
         fresh_option_rows(_master(), [tick], "NIFTY", "2026-12-31", now=NOW)
+
+
+
+def test_unverified_index_tick_is_rejected():
+    tick = _tick(1, "99926000")
+    tick["exchange_time_verified"] = False
+    with pytest.raises(ValueError, match="fresh exchange time"):
+        fresh_index_tick([tick], "NIFTY", now=NOW)
