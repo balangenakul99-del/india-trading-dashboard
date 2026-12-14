@@ -8,6 +8,7 @@ import requests
 import streamlit as st
 
 from backend.market_data import fetch_instrument_master, fetch_ltp
+from backend.contract_specs import fetch_nse_lot_sizes
 
 IST = ZoneInfo("Asia/Kolkata")
 BASE_URL = "https://api.megabull.in"
@@ -46,6 +47,12 @@ def _get_json(path, api_key):
         return response.json()
     except ValueError:
         raise RuntimeError("MegaBull returned an unreadable JSON response.")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_nse_lot_sizes():
+    """Fetch NSE's official permitted-lot-size file; cached for one hour."""
+    return fetch_nse_lot_sizes()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
