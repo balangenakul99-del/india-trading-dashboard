@@ -13,7 +13,7 @@ def _finite(value):
 def assess_option_candidate(*, technical, option_type, expected_return,
                             profitable_probability, premium, lot_size,
                             capital=1500.0, deployment_fraction=0.90,
-                            open_positions=0, quote_validation=None):
+                            open_positions=None, quote_validation=None):
     """Return BUY_CE, BUY_PE or NO_TRADE with explicit reasons.
 
     Scenario probabilities are supporting evidence, never certainty. This is
