@@ -173,7 +173,10 @@ def rank_option_candidates(paths, spot, option_rows, horizon_bars,
                 "Profit probability": probability, "Expected return": expected_return,
                 "Expected high low": float(high_low), "Expected high high": float(high_high),
                 "Expected close low": float(close_low), "Expected close high": float(close_high),
-                "Implied volatility": iv, "Quote time": str(quote_time), "Score": score,
+                "Implied volatility": iv, "Quote time": str(quote_time),
+                "Exchange timestamp": row.get("exchange_timestamp"),
+                "Exchange timestamp verified": row.get("exchange_timestamp_verified") is True,
+                "Score": score,
             })
         except Exception as exc:
             rejections.append(f"{symbol}: {exc}")
