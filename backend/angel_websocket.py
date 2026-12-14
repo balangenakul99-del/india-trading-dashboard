@@ -118,7 +118,7 @@ def parse_binary_tick(packet, *, received_at=None):
     if len(packet) < required:
         raise AngelWebSocketError(f"Angel One mode {mode} packet is truncated.")
 
-    token = packet[2:27].split(b"\\x00", 1)[0].decode("ascii", errors="strict").strip()
+    token = packet[2:27].split(b"\x00", 1)[0].decode("ascii", errors="strict").strip()
     if not token or not token.isdigit():
         raise AngelWebSocketError("Angel One packet has an invalid instrument token.")
     if exchange_type not in EXCHANGE_NAMES:
