@@ -33,6 +33,26 @@ def test_analysis_returns_consistent_metrics_and_frames():
     assert len(result["frame5"]) == len(frame)
 
 
+def test_rsi_handles_zero_loss_and_flat_price_series():
+    rising = candles(100, trend=1.0)
+    prepared_rising = prepare_candles(rising)
+    assert prepared_rising["RSI 14"].iloc[-1] == 100.0
+
+    flat = candles(100, trend=0.0)
+    prepared_flat = prepare_candles(flat)
+    assert prepared_flat["RSI 14"].iloc[-1] == 50.0
+
+
+def test_prepare_candles_rejects_malformed_ohlc_and_sorts_time():
+    frame = candles()
+    frame.loc[frame.index[-1], "High"] = frame.loc[frame.index[-1], "Low"] - 1
+    prepared = prepare_candles(frame)
+    assert frame.index[-1] not in prepared.index
+    shuffled = frame.iloc[::-1].copy()
+    sorted_frame = prepare_candles(shuffled)
+    assert sorted_frame.index.is_monotonic_increasing
+
+
 def test_prepare_candles_drops_invalid_ohlc_rows():
     frame = candles()
     frame.loc[frame.index[-1], "Close"] = np.nan
