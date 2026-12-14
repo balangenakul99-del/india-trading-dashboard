@@ -61,3 +61,21 @@ def test_conflicting_technical_bias_is_no_trade():
         open_positions=0,
     )
     assert result["decision"] == "NO_TRADE"
+
+
+def test_unknown_open_position_state_blocks_entry():
+    result = validate_paper_entry(
+        premium=10, lot_size=65, lots=1,
+        quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
+    )
+    assert not result["allowed"]
+    assert any("Open-position count" in reason for reason in result["reasons"])
+
+
+def test_fractional_open_position_count_is_invalid():
+    result = validate_paper_entry(
+        premium=10, lot_size=65, lots=1, open_positions=0.5,
+        quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
+    )
+    assert not result["allowed"]
+    assert any("Open-position count" in reason for reason in result["reasons"])
