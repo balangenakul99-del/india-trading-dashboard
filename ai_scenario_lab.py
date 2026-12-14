@@ -9,6 +9,7 @@ import streamlit as st
 from market_analysis import render_market_analysis
 from backend.scenario_engine import indicator_projected_path as backend_indicator_projected_path
 from backend.fno_engine import evaluate_fno_setup
+from angel_stream_scenario import render_angel_stream_fno_research
 from backend.contract_specs import lookup_index_option_spec
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order, get_nse_lot_sizes
 
@@ -360,6 +361,8 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.subheader("AI Scenario Lab — MegaBull Live Option Data")
     st.caption("MegaBull option LTPs + Yahoo historical candles + Market Research → 1,000 simulated paths → budget-aware CE/PE ranking")
     st.warning("PAPER MODE ONLY. Market data uses MegaBull GET endpoints. The only order action is an explicitly clicked one-lot virtual LIMIT-order test; no real broker or live-money order endpoint is used. Simulated option ranges use Black–Scholes with constant implied volatility and are not guaranteed forecasts or fills.")
+
+    render_angel_stream_fno_research(load_data)
 
     api_key = get_megabull_api_key()
     if not api_key:
