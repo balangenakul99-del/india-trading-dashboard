@@ -195,8 +195,20 @@ class AngelOneWebSocketClient:
         self._on_tick = on_tick or (lambda tick: None)
         self._on_status = on_status or (lambda status, detail=None: None)
         self._app = None
+        self._send_lock = threading.Lock()
         self._heartbeat_stop = threading.Event()
         self._heartbeat_thread = None
+
+    def subscribe(self, token_groups, *, mode=MODE_QUOTE, correlation_id="ITDOPT0001"):
+        """Subscribe additional tokens on an already-open socket; no order actions."""
+        request = build_subscription_request(token_groups, mode=mode, correlation_id=correlation_id)
+        with self._send_lock:
+            app = self._app
+            socket = getattr(app, "sock", None) if app is not None else None
+            if socket is None or not getattr(socket, "connected", False):
+                return False
+            socket.send(json.dumps(request))
+        return True
 
     def close(self):
         """Close an active WebSocket connection, if one exists."""
