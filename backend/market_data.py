@@ -77,8 +77,14 @@ def fetch_ltp(api_key: str, instrument_token: str, session=requests) -> dict:
     if not token.isdigit():
         raise ValueError("Instrument token must contain digits only.")
     payload = _get_json(f"/api/marketwatch/ltp/{token}", api_key, session=session)
-    if str(payload.get("instrumentToken", token)) != token:
+    returned_token = str(payload.get("instrumentToken") or "").strip()
+    if not returned_token:
+        raise MarketDataError("MegaBull quote omitted its instrument token.")
+    if returned_token != token:
         raise MarketDataError("MegaBull returned a quote for a different token.")
+    exchange = str(payload.get("exchange") or "").strip().upper()
+    if not exchange:
+        raise MarketDataError("MegaBull quote omitted its exchange identifier.")
     try:
         ltp = float(payload.get("ltp"))
     except (TypeError, ValueError) as exc:
@@ -88,7 +94,7 @@ def fetch_ltp(api_key: str, instrument_token: str, session=requests) -> dict:
     return {
         "instrument_token": token,
         "symbol": str(payload.get("displayName") or ""),
-        "exchange": str(payload.get("exchange") or ""),
+        "exchange": exchange,
         "ltp": ltp,
         "fetched_at": datetime.now(IST).isoformat(),
         "exchange_timestamp": None,
