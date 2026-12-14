@@ -1,14 +1,14 @@
 import math
 from datetime import datetime, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from market_analysis import analyze_market, render_market_analysis
+from market_analysis import render_market_analysis
 from backend.scenario_engine import indicator_projected_path as backend_indicator_projected_path
 from backend.fno_engine import evaluate_fno_setup
-from backend.option_selection import rank_option_candidates
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -224,12 +224,6 @@ def _expiry_years(expiry):
     return seconds / (365.0 * 24 * 60 * 60)
 
 
-def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, deploy_pct=90.0):
-    """Compatibility wrapper; all ranking and contract validation live in backend."""
-    return rank_option_candidates(
-        paths=paths, spot=spot, option_rows=option_rows,
-        horizon_bars=horizon_bars, budget=budget, deploy_pct=deploy_pct,
-    )
 
 
 @st.fragment(run_every="30s")
@@ -515,10 +509,11 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
 
                 quote_rows = []
                 quote_errors = []
-                st.caption(f"Wide strike scan: {len(nearest_strikes)} strikes × CE/PE (up to {len(shortlist)} contracts). This deliberately checks farther OTM contracts for lower premiums; affordability and risk are still validated.")
+                st.caption(f"Wide strike scan: {len(nearest_strikes)} strikes × CE/PE (up to {len(shortlist)} contracts). Quotes are fetched with a small bounded worker pool; missing contract specifications are rejected.")
                 quote_progress = st.progress(0, text="Fetching MegaBull option LTPs…")
                 total_quotes = len(shortlist)
-                for number, (_, contract) in enumerate(shortlist.iterrows(), start=1):
+
+                def fetch_option_quote(contract):
                     try:
                         quote = get_ltp(api_key, contract["token"])
                         if quote.get("exchange") and quote["exchange"].upper() != "NFO":
@@ -527,20 +522,30 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                         lot_size = int(csv_lot) if pd.notna(csv_lot) and float(csv_lot) > 0 and float(csv_lot).is_integer() else None
                         csv_tick = pd.to_numeric(pd.Series([contract.get("tick_size")]), errors="coerce").iloc[0]
                         tick_size_paise = float(csv_tick) * 100.0 if pd.notna(csv_tick) and float(csv_tick) > 0 else None
-                        quote_rows.append({
-                            "symbol": contract["symbol"],
-                            "token": contract["token"],
+                        return {
+                            "symbol": contract["symbol"], "token": contract["token"],
                             "strike_num": float(contract["strike_num"]),
-                            "lot_size": lot_size,
-                            "expiry": contract["expiry"],
-                            "ltp": float(quote["ltp"]),
-                            "quote_time": quote["fetched_at"],
+                            "lot_size": lot_size, "expiry": contract["expiry"],
+                            "ltp": float(quote["ltp"]), "quote_time": quote["fetched_at"],
                             "tick_size": tick_size_paise,
-                        })
+                        }, None
                     except Exception as quote_exc:
-                        quote_errors.append(f"{contract['symbol']}: {quote_exc}")
-                    quote_progress.progress(int(number * 100 / total_quotes),
-                        text=f"Fetching option quotes: {number:,} / {total_quotes:,}")
+                        return None, f"{contract['symbol']}: {quote_exc}"
+
+                # A small fixed pool keeps the wide scan responsive without
+                # creating an uncontrolled burst of API requests.
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    futures = [pool.submit(fetch_option_quote, row) for _, row in shortlist.iterrows()]
+                    for number, future in enumerate(as_completed(futures), start=1):
+                        quote_row, quote_error = future.result()
+                        if quote_row is not None:
+                            quote_rows.append(quote_row)
+                        if quote_error:
+                            quote_errors.append(quote_error)
+                        quote_progress.progress(
+                            int(number * 100 / total_quotes),
+                            text=f"Fetching option quotes: {number:,} / {total_quotes:,}",
+                        )
 
                 if not quote_rows:
                     details = "; ".join(quote_errors[:3])
@@ -730,11 +735,13 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         else:
             st.warning(f"Outside regular NSE session window · {now_ist.strftime('%d-%b-%Y %H:%M:%S')} IST. Paper order submission is blocked here.")
         st.markdown("#### MegaBull order-acceptance test")
-        st.caption("This is a one-time manual test of the virtual order endpoint. It sends one LIMIT BUY for one complete lot using MegaBull virtual funds. It does not place a real broker order.")
+        st.caption("A one-lot virtual LIMIT test is available only after the central F&O engine authorises the setup and the account/feed safety checks pass. It never places a real broker order.")
         readiness_now = st.session_state.get("megabull_readiness", {})
         ready_now = all(readiness_now.get(k, {}).get("ok") for k in ("account", "orders", "positions"))
         test_order_key = f"megabull_order_test_{selected['Token']}"
-        if not ready_now:
+        if result.get("engine_decision") not in ("BUY_CE", "BUY_PE"):
+            st.warning("Paper order submission is locked: the central engine currently returns NO TRADE because exchange-time freshness and a verified open-position snapshot are not available.")
+        elif not ready_now:
             st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
         elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=(not market_window) or result.get("engine_decision") not in ("BUY_CE", "BUY_PE") or bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
             try:
