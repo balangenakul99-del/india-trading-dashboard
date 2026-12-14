@@ -31,7 +31,7 @@ Streamlit Community Cloud is free but not always-on: apps can hibernate after 12
 - **F&O Desk** — futures calculator, manual option-chain editor, approximate Black–Scholes Greeks, multi-leg expiry payoff builder, session paper book, optional Angel One read-only market data and Angel One quote-backed paper engine.
 - **Entry & Exit** — opening-range levels, illustrative stop/target and automatic refresh.
 - **Time Machine** — historical 5-minute opening-range replay and bootstrap resampling of observed trades. This is historical research, not a live forecast.
-- **AI Scenario Lab** — 1,000 historical-return scenario paths, multi-timeframe technical analysis, indicator-led reference path, MegaBull index/option LTP snapshots, wide strike affordability scan, selected-option live snapshot chart and paper-order monitoring.
+- **AI Scenario Lab** — 1,000 historical-return scenario paths, multi-timeframe technical analysis, indicator-led reference path, MegaBull snapshot research, and an experimental Angel One stream-backed F&O panel that requires fresh exchange-timestamped index and subscribed NFO option ticks.
 - **Risk Manager** — cash-share position sizing by capital and risk budget; default example capital is ₹1,500.
 - **Paper Trader** — manual paper entries, automatic mark-to-market, simulated close when an observed Yahoo candle close crosses stop/target, and CSV export.
 - **Alerts** — price-threshold monitor that checks every 15 seconds while the workspace is open.
@@ -69,15 +69,15 @@ The tester installs dependencies from `requirements-angel-test.txt`, keeps crede
 
 The backend now includes `backend/angel_websocket.py`, a read-only WebSocket 2.0 protocol adapter. It validates subscription requests and parses documented LTP, QUOTE and SNAP_QUOTE binary packets, preserving Angel One's exchange timestamp separately from local receive time. FULL/SNAP_QUOTE data can include OI and best-five market depth.
 
-The adapter is a backend foundation, not a claim that the live stream has already been authenticated or verified in production. It is not yet wired into the Streamlit dashboard or the unattended paper worker. A local worker must own the long-lived socket, reconnect policy, durable tick cache and health monitoring; Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
+The adapter is integrated into the Streamlit Angel One page for index and selected NFO option streaming. The AI Scenario Lab also has an experimental Angel One stream-backed analysis panel (`angel_stream_scenario.py`) that consumes the session tick cache through `backend/angel_feed_adapter.py`. It requires a fresh index tick and fresh, individually timestamp-verified option ticks; it uses the Angel One instrument master for lot/tick specifications. This panel is research-only and deliberately passes an unknown open-position count, so the F&O risk engine returns NO TRADE and cannot authorise an entry. The stream is session-scoped, has no automatic reconnect, and is not an unattended worker. Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
 
-Angel One's SmartAPI guidance says static IP is not mandatory for APIs other than Orders and GTT; its 1 April 2026 update requires registered static IP for API order execution. This project does not call order, GTT, modify or cancel endpoints.
+SmartAPI static-IP and API access requirements can change and must be confirmed against the current Angel One developer portal and account-specific registration before any future execution work. The current project is read-only and does not call order, GTT, modify or cancel endpoints.
 
 ### Angel One SmartAPI
 
 The F&O Desk optionally connects to Angel One for read-only market data: login, instrument master, FULL quotes, option Greeks, PCR and OI buildup. It does not call Angel One place-order, modify-order or cancel-order endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
 
-The separate Angel One AI Auto Paper engine uses Angel One option quotes and Yahoo underlying candles for simulated entries/exits. It runs only while the F&O Desk workspace is open and refreshes. It is not an always-on process.
+The separate Angel One stream-backed Scenario Lab panel combines fresh Angel One index/option ticks with Yahoo historical candles for research. It does not create paper or live orders. It runs only while the app session and stream are active; it is not an always-on process.
 
 ## Paper-trading safety
 
