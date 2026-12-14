@@ -55,6 +55,16 @@ The app reads this secret at runtime and does not print it. MegaBull's LTP endpo
 
 The Scenario Lab uses MegaBull instrument tokens and LTP snapshots to compare option contracts. It simulates option values with Black–Scholes and constant IV. It does not model the full IV surface, bid/ask spread, depth, queue position, slippage or guaranteed fills. A suggested limit derived from LTP is not an ask price.
 
+### Run the local Angel One feed test (Windows)
+
+1. Download/clone this repository to your Windows PC and ensure Python 3.10+ is installed.
+2. Open the repository folder in File Explorer.
+3. Open `tools` and double-click `run_angel_feed_test.bat`.
+4. Enter your SmartAPI API key, Angel One client code, PIN and TOTP setup secret when prompted. Secret fields are hidden while typing. Do not paste these values into chat or commit them to GitHub.
+5. The test subscribes to the NSE NIFTY 50 index token by default and runs for up to 45 seconds. Run it during NSE market hours to expect live ticks.
+
+The tester installs dependencies from `requirements-angel-test.txt`, keeps credentials and session tokens in memory, and does not write them to disk. It only logs connection status, instrument token, LTP, exchange timestamp and local receive time. It contains no order-placement, modify, cancel or GTT calls. A successful login with no ticks is an incomplete feed test, not a pass. If you have a different instrument token, enter it when prompted; the initial tester uses NSE cash-market exchange type 1.
+
 ### Angel One SmartAPI WebSocket 2.0
 
 The backend now includes `backend/angel_websocket.py`, a read-only WebSocket 2.0 protocol adapter. It validates subscription requests and parses documented LTP, QUOTE and SNAP_QUOTE binary packets, preserving Angel One's exchange timestamp separately from local receive time. FULL/SNAP_QUOTE data can include OI and best-five market depth.
