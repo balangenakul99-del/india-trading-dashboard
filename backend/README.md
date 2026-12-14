@@ -26,7 +26,7 @@ The backend is the single source of truth for F&O decisions. Streamlit is intend
 
 ## Migration plan
 
-This package is the first UI-independent policy layer. Subsequent stages move market-data adapters, analysis, scenario generation, paper execution and durable storage behind service interfaces, then convert Streamlit pages to clients. Do not remove existing UI or ledgers until parity tests and migration checks pass.
+The backend now contains UI-independent market-data, technical-analysis, scenario-generation, risk, decision and F&O orchestration modules. The Streamlit Scenario Lab calls the backend technical-analysis and scenario-generation services. Subsequent stages move market-data adapters, analysis, scenario generation, paper execution and durable storage behind service interfaces, then convert Streamlit pages to clients. Do not remove existing UI or ledgers until parity tests and migration checks pass.
 
 ## Hosting caveat
 
