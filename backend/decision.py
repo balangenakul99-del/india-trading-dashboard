@@ -49,7 +49,10 @@ def assess_option_candidate(*, technical, option_type, expected_return,
     elif premium_value is not None and units is not None and premium_value * units > cap * deploy:
         reasons.append("One lot exceeds the permitted premium deployment.")
     try:
-        positions = int(open_positions)
+        position_value = _finite(open_positions)
+        if position_value is None or not position_value.is_integer():
+            raise ValueError
+        positions = int(position_value)
         if positions < 0:
             raise ValueError
         if positions > 0:
