@@ -11,9 +11,9 @@ def _now():
     return pd.Timestamp("2026-12-14T11:00:00+05:30").to_pydatetime()
 
 
-def _paths():
+def _paths(horizon=5):
     rng = np.random.default_rng(42)
-    steps = rng.normal(0.0001, 0.001, (300, 6))
+    steps = rng.normal(0.0001, 0.001, (300, horizon))
     return 25000 * np.exp(np.column_stack([np.zeros(300), np.cumsum(steps, axis=1)]))
 
 
