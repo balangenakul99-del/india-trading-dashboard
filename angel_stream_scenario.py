@@ -138,7 +138,8 @@ def render_angel_stream_fno_research(load_data):
             }, now=current_time)
             if option_freshness != "FRESH":
                 stale_option_count += 1
-        if index_freshness != "FRESH" or stale_option_count:
+        snapshot_fresh = index_freshness == "FRESH" and stale_option_count == 0
+        if not snapshot_fresh:
             st.warning(
                 f"This analysis snapshot is no longer fully fresh: index={index_freshness}, "
                 f"stale/invalid option quotes={stale_option_count}. Re-run the analysis "
@@ -162,7 +163,9 @@ def render_angel_stream_fno_research(load_data):
                 st.write("\n".join(saved["rejected"][:30]))
 
         ranked = result.get("ranked_candidates")
-        if ranked is not None and not ranked.empty:
+        if not snapshot_fresh:
+            st.info("Ranked candidates are hidden because the captured market snapshot is stale or invalid.")
+        elif ranked is not None and not ranked.empty:
             cols = [
                 "Option", "Token", "Entry LTP", "Expiry", "Lot size",
                 "Capital required", "Profit probability", "Expected return",
