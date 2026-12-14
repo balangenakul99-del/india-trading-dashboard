@@ -237,6 +237,7 @@ class AngelOneWebSocketClient:
                 self._on_status("control", str(payload)[:300])
 
         def error(ws, exc):
+            self._heartbeat_stop.set()
             self._on_status("error", str(exc)[:300])
 
         def closed(ws, status_code, message_text):
