@@ -17,7 +17,7 @@ def make_packet(mode=MODE_LTP, token="99926000", exchange=1):
     packet = bytearray(size)
     packet[0] = mode
     packet[1] = exchange
-    packet[2:27] = token.encode().ljust(25, b"\\x00")
+    packet[2:27] = token.encode().ljust(25, b"\x00")
     struct.pack_into("<q", packet, 27, 123456)
     struct.pack_into("<q", packet, 35, 1797242400000)
     struct.pack_into("<q", packet, 43, 2500050)
@@ -96,7 +96,7 @@ def test_parser_rejects_truncated_or_unknown_packets():
 
 def test_parser_rejects_invalid_token_and_price():
     packet = bytearray(make_packet())
-    packet[2:27] = b"not-a-token".ljust(25, b"\\x00")
+    packet[2:27] = b"not-a-token".ljust(25, b"\x00")
     with pytest.raises(AngelWebSocketError):
         parse_binary_tick(packet)
     packet = bytearray(make_packet())
