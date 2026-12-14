@@ -58,7 +58,7 @@ def test_ltp_adapter_rejects_missing_exchange_or_token():
 def test_ltp_adapter_rejects_invalid_price():
     try:
         fetch_ltp("test-key", "12345", session=FakeSession({
-            "instrumentToken": "12345", "ltp": -1,
+            "instrumentToken": "12345", "exchange": "NFO", "ltp": -1,
         }))
     except MarketDataError as exc:
         assert "non-positive" in str(exc)
