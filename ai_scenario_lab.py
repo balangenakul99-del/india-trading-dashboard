@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
 from backend.scenario_engine import generate_paths as backend_generate_paths, indicator_projected_path as backend_indicator_projected_path
+from backend.option_selection import rank_option_candidates
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -222,71 +223,12 @@ def _expiry_years(expiry):
     return seconds / (365.0 * 24 * 60 * 60)
 
 
-def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, deploy_pct=50.0):
-    candidates = []
-    rejection_reasons = []
-    allocation = budget * deploy_pct / 100.0
-    horizon_seconds = horizon_bars * 5 * 60
-    for _, row in option_rows.iterrows():
-        try:
-            opt_type = str(row["symbol"])[-2:].upper()
-            if opt_type not in ("CE", "PE"):
-                continue
-            ltp = float(row.get("ltp") or 0)
-            if ltp <= 0:
-                rejection_reasons.append(f"{row.get('symbol', 'contract')}: non-positive LTP")
-                continue
-            feed_time = _fresh_quote_time(row.get("quote_time"))
-            strike = float(row["strike_num"])
-            lot_size = int(float(row["lot_size"]))
-            years = _expiry_years(row["expiry"])
-            if lot_size <= 0 or not years:
-                rejection_reasons.append(f"{row.get('symbol', 'contract')}: invalid lot size or expiry")
-                continue
-            iv = _implied_volatility(ltp, spot, strike, years, opt_type)
-            if iv is None:
-                rejection_reasons.append(f"{row.get('symbol', 'contract')}: LTP cannot produce an IV in the model's 2%–300% range")
-                continue
-            one_lot_cost = ltp * lot_size
-            lots = int(allocation // one_lot_cost) if one_lot_cost else 0
-            if lots < 1:
-                rejection_reasons.append(f"{row.get('symbol', 'contract')}: one lot costs ₹{one_lot_cost:,.2f}, above the ₹{allocation:,.2f} deployment allocation")
-                continue
-            future_years = max(years - horizon_seconds / (365 * 24 * 60 * 60), 1e-8)
-            premiums = _bs_price(paths[:, 1:], strike, future_years, iv, opt_type)
-            terminal = premiums[:, -1]
-            path_high = premiums.max(axis=1)
-            close_low, close_high = np.percentile(terminal, [10, 90])
-            high_low, high_high = np.percentile(path_high, [10, 90])
-            win_prob = float(np.mean(terminal > ltp))
-            expected_return = float(np.mean((terminal - ltp) / ltp))
-            score = expected_return - 0.35 * (1.0 - win_prob)
-            tick_raw = pd.to_numeric(pd.Series([row.get("tick_size", 5)]), errors="coerce").fillna(5).iloc[0]
-            tick = max(float(tick_raw) / 100.0, 0.01)
-            buy_limit = math.ceil((ltp - 1e-10) / tick) * tick
-            candidates.append({
-                "Option": str(row["symbol"]), "Type": opt_type, "Strike": strike,
-                "Expiry": str(row["expiry"]), "Token": str(row["token"]),
-                "Entry LTP": ltp, "Suggested limit": buy_limit,
-                "Lot size": lot_size, "Affordable lots": lots,
-                "Capital required": one_lot_cost * lots,
-                "Profit probability": win_prob, "Expected return": expected_return,
-                "Expected high low": float(high_low), "Expected high high": float(high_high),
-                "Expected close low": float(close_low), "Expected close high": float(close_high),
-                "Implied volatility": iv, "Quote time": str(feed_time), "Score": score,
-            })
-        except Exception as exc:
-            rejection_reasons.append(f"{row.get('symbol', 'contract')}: {exc}")
-            continue
-    if not candidates:
-        detail = "; ".join(rejection_reasons[:6])
-        suffix = f" Rejections: {detail}" if detail else ""
-        raise ValueError("No option passed quote freshness, IV and budget checks." + suffix)
-    ranked = pd.DataFrame(candidates).sort_values("Score", ascending=False).reset_index(drop=True)
-    best = ranked.iloc[0].to_dict()
-    if best["Expected return"] <= 0 or best["Profit probability"] < 0.55:
-        return ranked, None
-    return ranked, best
+def evaluate_option_candidates(paths, spot, option_rows, horizon_bars, budget, deploy_pct=90.0):
+    """Compatibility wrapper; all ranking and contract validation live in backend."""
+    return rank_option_candidates(
+        paths=paths, spot=spot, option_rows=option_rows,
+        horizon_bars=horizon_bars, budget=budget, deploy_pct=deploy_pct,
+    )
 
 
 @st.fragment(run_every="30s")
@@ -484,9 +426,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     with c1:
         underlying = st.selectbox("Underlying", ["NIFTY", "BANKNIFTY"], key="scenario_underlying")
     with c2:
-        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 10000000.0, 1500.0, 100.0, key="scenario_budget")
+        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 1500.0, 1500.0, 50.0, key="scenario_budget")
     with c3:
-        deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 100, 90, 5, key="scenario_deploy_pct")
+        deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 90, 90, 5, key="scenario_deploy_pct")
 
     available = contracts[underlying]
     expiry_dates = sorted(available["expiry_date"].drop_duplicates().tolist())
@@ -504,12 +446,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     with c6:
         strike_scan = st.selectbox("Strike search width", [21, 41, 61], index=2,
             format_func=lambda n: f"{n} strikes (wide search)", key="scenario_strike_scan")
-    lot_defaults = {"NIFTY": 65, "BANKNIFTY": 30}
-    fallback_lot_size = st.number_input("Lot size if not in CSV", min_value=1, max_value=10000,
-        value=lot_defaults[underlying], step=1, key=f"scenario_lot_size_{underlying}")
-    tick_fallback = st.number_input("Tick size fallback (₹)", min_value=0.01, max_value=10.0,
-        value=0.05, step=0.01, format="%.2f", key="scenario_tick_size")
-    st.caption("Contract tokens, strikes, expiry and option premiums are fetched from MegaBull. If its CSV does not contain lot size or tick size, the editable fallback values above are used; verify them with your broker.")
+    st.caption("Contract tokens, strikes, expiry, lot size and tick size must be present in the MegaBull instrument master. Missing contract specifications are rejected; no guessed lot-size or tick-size fallback is used. The personal paper budget is capped at ₹1,500 with at most 90% deployment.")
 
     if st.button("Fetch live CE/PE prices & generate 1,000 outcomes", type="primary", key="run_scenario_lab"):
         st.session_state.pop("scenario_result", None)
@@ -591,10 +528,10 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                         quote = get_ltp(api_key, contract["token"])
                         if quote.get("exchange") and quote["exchange"].upper() != "NFO":
                             raise RuntimeError("MegaBull did not identify this as an NFO contract.")
-                        csv_lot = contract.get("lot_size")
-                        lot_size = int(csv_lot) if pd.notna(csv_lot) and float(csv_lot) > 0 else int(fallback_lot_size)
-                        csv_tick = contract.get("tick_size")
-                        tick_size = float(csv_tick) if pd.notna(csv_tick) and float(csv_tick) > 0 else float(tick_fallback)
+                        csv_lot = pd.to_numeric(pd.Series([contract.get("lot_size")]), errors="coerce").iloc[0]
+                        lot_size = int(csv_lot) if pd.notna(csv_lot) and float(csv_lot) > 0 and float(csv_lot).is_integer() else None
+                        csv_tick = pd.to_numeric(pd.Series([contract.get("tick_size")]), errors="coerce").iloc[0]
+                        tick_size_paise = float(csv_tick) * 100.0 if pd.notna(csv_tick) and float(csv_tick) > 0 else None
                         quote_rows.append({
                             "symbol": contract["symbol"],
                             "token": contract["token"],
@@ -603,7 +540,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                             "expiry": contract["expiry"],
                             "ltp": float(quote["ltp"]),
                             "quote_time": quote["fetched_at"],
-                            "tick_size": tick_size * 100.0,
+                            "tick_size": tick_size_paise,
                         })
                     except Exception as quote_exc:
                         quote_errors.append(f"{contract['symbol']}: {quote_exc}")
@@ -617,8 +554,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 allocation = float(budget) * float(deploy_pct) / 100.0
                 budget_scan = pd.DataFrame(quote_rows)
                 if not budget_scan.empty:
+                    budget_scan["lot_size"] = pd.to_numeric(budget_scan["lot_size"], errors="coerce")
                     budget_scan["One-lot cost"] = budget_scan["ltp"] * budget_scan["lot_size"]
-                    budget_scan["Within allocation"] = budget_scan["One-lot cost"] <= allocation
+                    budget_scan["Within allocation"] = budget_scan["One-lot cost"].notna() & (budget_scan["One-lot cost"] <= allocation)
                     budget_scan["Option"] = budget_scan["symbol"]
                     budget_scan["LTP"] = budget_scan["ltp"]
                     budget_scan = budget_scan.sort_values("One-lot cost").reset_index(drop=True)
