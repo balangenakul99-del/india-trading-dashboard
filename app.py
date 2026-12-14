@@ -1135,6 +1135,41 @@ def page_angel_live():
                     width = st.selectbox("Strikes each side", [5, 10, 15, 20], index=1, key="angel_chain_width")
                     nearest = sorted(strikes, key=lambda x: abs(x-center))[:(2*width+1)]
                     chosen = expiry_contracts[expiry_contracts["strike_num"].isin(nearest)].copy()
+                    st.caption("Add the selected CE/PE contracts to the read-only NFO WebSocket stream.")
+                    if st.button("Stream selected CE/PE option prices", key="angel_stream_options"):
+                        manager = st.session_state.get("angel_stream_manager")
+                        option_tokens = chosen["token"].dropna().astype(str).str.strip().tolist()
+                        option_tokens = [token for token in dict.fromkeys(option_tokens) if token.isdigit()]
+                        if manager is None or not manager.snapshot().get("thread_alive"):
+                            st.warning("Start the Angel One index stream above before adding option subscriptions.")
+                        elif not option_tokens:
+                            st.warning("No valid option tokens were found in the selected contracts.")
+                        else:
+                            try:
+                                sent = manager.subscribe([{"exchangeType": 2, "tokens": option_tokens}])
+                                if sent:
+                                    st.success(f"Subscription request sent for {len(option_tokens)} NFO option contracts.")
+                                    st.session_state["angel_stream_option_tokens"] = option_tokens
+                                else:
+                                    st.warning("The WebSocket is not connected yet. Wait for connection and retry.")
+                            except Exception as exc:
+                                st.error(f"Option subscription rejected ({type(exc).__name__}).")
+                    manager = st.session_state.get("angel_stream_manager")
+                    if manager is not None:
+                        stream_ticks = manager.snapshot().get("ticks", [])
+                        selected_tokens = set(st.session_state.get("angel_stream_option_tokens", []))
+                        option_ticks = [tick for tick in stream_ticks if int(tick.get("exchange_type", 0)) == 2 and str(tick.get("instrument_token", "")) in selected_tokens]
+                        if option_ticks:
+                            tick_rows = []
+                            for tick in option_ticks:
+                                freshness, age = classify_tick_freshness(tick)
+                                tick_rows.append({"Token": tick["instrument_token"], "LTP (INR)": tick["ltp"], "Exchange time": tick["exchange_timestamp"], "Age (sec)": round(age, 1) if age is not None else None, "Freshness": freshness, "Volume": tick.get("volume_trade_for_day"), "OI": tick.get("open_interest")})
+                            st.markdown("##### NFO WebSocket prices")
+                            st.dataframe(pd.DataFrame(tick_rows), use_container_width=True, hide_index=True)
+                            if not any(row["Freshness"] == "FRESH" for row in tick_rows):
+                                st.warning("No fresh option ticks. Do not use these prices for a paper entry.")
+                        elif selected_tokens:
+                            st.info("Waiting for the first option tick. The subscription may take a few seconds.")
                     if st.button("Fetch live option-chain snapshot", key="angel_fetch_chain"):
                         try:
                             quotes = angel_full_quotes(chosen["token"].astype(str).tolist(), api_key, client_code, jwt)
