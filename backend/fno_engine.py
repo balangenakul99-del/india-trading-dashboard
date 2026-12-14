@@ -53,6 +53,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
         return _result("NO_TRADE", [f"Scenario engine unavailable: {exc}"], technical)
 
     ranked = None
+    selected_contract = None
     if option_candidate is None:
         try:
             ranked, selected = rank_option_candidates(
@@ -75,6 +76,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
                 technical, scenario_meta, ranked_candidates=ranked,
                 scenario_paths=paths,
             )
+        selected_contract = selected
         option_candidate = {
             "option_type": selected["Type"],
             "premium": selected["Entry LTP"],
@@ -87,7 +89,8 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
 
     if not isinstance(option_candidate, dict):
         return _result("NO_TRADE", ["Option candidate has an invalid shape."],
-                       technical, scenario_meta, ranked_candidates=ranked)
+                       technical, scenario_meta, ranked_candidates=ranked,
+                       scenario_paths=paths)
     try:
         premium = option_candidate.get("premium")
         lot_size = option_candidate.get("lot_size")
@@ -118,10 +121,11 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
     except Exception as exc:
         return _result("NO_TRADE",
                        [f"Risk/decision validation failed safely: {exc}"],
-                       technical, scenario_meta, ranked_candidates=ranked)
+                       technical, scenario_meta, ranked_candidates=ranked,
+                       scenario_paths=paths)
     return _result(
         decision["decision"], decision["reasons"], technical, scenario_meta,
         risk=risk, selected_candidate=option_candidate,
-        selected_contract=selected if option_rows is not None else None,
+        selected_contract=selected_contract,
         ranked_candidates=ranked, scenario_paths=paths,
     )
