@@ -110,7 +110,10 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             "expected_return": selected["Expected return"],
             "profitable_probability": selected["Profit probability"],
             "exchange_timestamp": selected.get("Exchange timestamp"),
-            "exchange_timestamp_verified": selected.get("Exchange timestamp verified") is True,
+            "exchange_timestamp_verified": (
+                selected.get("Exchange timestamp verified") is True
+                or (type(selected.get("Exchange timestamp verified")).__name__ == "bool_" and bool(selected.get("Exchange timestamp verified")))
+            ),
         }
         quote_fetched_at = quote_fetched_at or selected["Quote time"]
 
