@@ -40,7 +40,7 @@ def test_unsupported_underlying_is_rejected():
 
 class _Response:
     status_code = 200
-    content = b"UNDERLYING,SYMBOL,DEC-26\\nNIFTY 50,NIFTY,65\\nNIFTY BANK,BANKNIFTY,30\\n"
+    content = b"UNDERLYING,SYMBOL,DEC-26\nNIFTY 50,NIFTY,65\nNIFTY BANK,BANKNIFTY,30\n"
 
     def raise_for_status(self):
         return None
