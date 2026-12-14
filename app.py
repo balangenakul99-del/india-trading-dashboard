@@ -1078,7 +1078,7 @@ def page_angel_live():
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Angel One connection failed: {exc}")
-        st.caption("Angel One login requires client code, MPIN and TOTP. The session normally expires by midnight. Static IP is required for SmartAPI order execution, not for the read-only market-data endpoints used here. If Cloud login/network access fails, we'll diagnose the read-only connection; no order API will be enabled.")
+        st.caption("Angel One login requires client code, MPIN and TOTP. The session normally expires by midnight. Angel One has stated that its current SmartAPI access policy requires a registered static IP across API app types, including data-only access. A changing mobile-data IP may therefore prevent API access. Confirm the current requirement in your own SmartAPI dashboard before relying on this connector. This app remains read-only; no order API is enabled.")
         return
 
     api_key = st.session_state["angel_api"]
