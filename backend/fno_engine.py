@@ -27,7 +27,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
                        open_positions=0, quote_fetched_at=None,
                        exchange_timestamp_verified=False,
                        scenario_count=1000, horizon_bars=12,
-                       seed=20261211, now=None):
+                       seed=20261211, now=None, spot_override=None, progress_callback=None):
     """Analyze market, simulate paths, rank contracts and apply risk gates.
 
     Provide either option_rows (preferred: backend ranks all eligible contracts)
@@ -47,6 +47,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             candles_5m, market=market, nifty=nifty, bank=bank,
             read=market_read, scenario_count=scenario_count,
             horizon_bars=horizon_bars, seed=seed,
+            spot_override=spot_override, progress_callback=progress_callback,
         )
     except (ValueError, TypeError, ArithmeticError) as exc:
         return _result("NO_TRADE", [f"Scenario engine unavailable: {exc}"], technical)
@@ -65,12 +66,14 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             )
         except (ValueError, TypeError, ArithmeticError) as exc:
             return _result("NO_TRADE", [f"Option selection failed safely: {exc}"],
-                           technical, scenario_meta, ranked_candidates=ranked)
+                           technical, scenario_meta, ranked_candidates=ranked,
+                       scenario_paths=paths)
         if selected is None:
             return _result(
                 "NO_TRADE",
                 ["No option met the positive expected-return and 55% simulated profitable-close thresholds."],
                 technical, scenario_meta, ranked_candidates=ranked,
+                scenario_paths=paths,
             )
         option_candidate = {
             "option_type": selected["Type"],
@@ -119,5 +122,6 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
     return _result(
         decision["decision"], decision["reasons"], technical, scenario_meta,
         risk=risk, selected_candidate=option_candidate,
-        ranked_candidates=ranked,
+        selected_contract=selected if option_rows is not None else None,
+        ranked_candidates=ranked, scenario_paths=paths,
     )
