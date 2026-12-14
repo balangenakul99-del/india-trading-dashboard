@@ -46,6 +46,13 @@ def implied_volatility(premium, spot, strike, years, option_type):
     if intrinsic is None or premium <= intrinsic + 0.001:
         return None
     low, high = 0.01, 4.0
+    # The market premium must be bracketed by model prices. Without this
+    # check, bisection can return the upper volatility bound for an
+    # unrepresentable premium and falsely label it as a valid implied vol.
+    low_price = float(black_scholes_price(np.array([spot]), strike, years, low, option_type)[0])
+    high_price = float(black_scholes_price(np.array([spot]), strike, years, high, option_type)[0])
+    if premium < low_price - 0.01 or premium > high_price + 0.01:
+        return None
     for _ in range(70):
         mid = (low + high) / 2
         theoretical = float(black_scholes_price(np.array([spot]), strike, years, mid, option_type)[0])
@@ -153,7 +160,10 @@ def rank_option_candidates(paths, spot, option_rows, horizon_bars,
             probability = float(np.mean(terminal > premium))
             expected_return = float(np.mean((terminal - premium) / premium))
             score = expected_return - 0.35 * (1.0 - probability)
-            buy_limit = math.ceil((premium - 1e-10) / tick) * tick
+            # A BUY limit must not be rounded above the observed LTP.
+            buy_limit = math.floor((premium + 1e-10) / tick) * tick
+            if buy_limit <= 0:
+                raise ValueError("LTP is below one valid tick.")
             candidates.append({
                 "Option": symbol, "Type": option_type, "Strike": strike,
                 "Expiry": str(row["expiry"]), "Token": str(row["token"]),
