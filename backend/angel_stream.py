@@ -39,6 +39,7 @@ class AngelOneStreamManager:
         self._client = None
         self._thread = None
         self._ticks = {}
+        self._subscriptions = set()
         self._status = "disconnected"
         self._status_detail = "Not connected."
         self._started_at = None
@@ -48,13 +49,19 @@ class AngelOneStreamManager:
             if self._thread is not None and self._thread.is_alive():
                 return False
             self._ticks = {}
+            self._subscriptions = {
+                (int(group["exchangeType"]), str(token))
+                for group in token_groups for token in group.get("tokens", [])
+            }
             self._status = "connecting"
             self._status_detail = "Opening Angel One read-only market-data stream."
             self._started_at = datetime.now(IST).isoformat()
 
             def on_tick(tick):
+                key = (int(tick["exchange_type"]), str(tick["instrument_token"]))
                 with self._lock:
-                    self._ticks[(tick["exchange_type"], tick["instrument_token"])] = dict(tick)
+                    if key in self._subscriptions:
+                        self._ticks[key] = dict(tick)
 
             def on_status(status, detail=None):
                 # Do not forward raw exception details or authentication material to UI.
@@ -97,6 +104,26 @@ class AngelOneStreamManager:
             )
             self._thread.start()
             return True
+
+    def subscribe(self, token_groups, *, mode=MODE_QUOTE):
+        """Add validated tokens to the active stream; returns False if not connected."""
+        from backend.angel_websocket import build_subscription_request
+        build_subscription_request(token_groups, mode=mode)
+        with self._lock:
+            client = self._client
+            thread_alive = bool(self._thread and self._thread.is_alive())
+            new_keys = {
+                (int(group["exchangeType"]), str(token))
+                for group in token_groups for token in group.get("tokens", [])
+            }
+            if not client or not thread_alive:
+                return False
+            if len(self._subscriptions | new_keys) > 1000:
+                raise ValueError("Combined stream subscriptions exceed the 1,000-token limit.")
+            sent = client.subscribe(token_groups, mode=mode)
+            if sent:
+                self._subscriptions.update(new_keys)
+            return sent
 
     def stop(self):
         with self._lock:
