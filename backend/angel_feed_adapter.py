@@ -82,7 +82,7 @@ def fresh_option_rows(master, ticks, underlying, expiry_date, *, now=None):
             if tick is None:
                 raise ValueError("No subscribed NFO WebSocket tick.")
             freshness, _ = classify_tick_freshness(tick, now=now)
-            if freshness != "FRESH" or tick.get("exchange_timestamp_verified") is not True:
+            if freshness != "FRESH" or tick.get("exchange_time_verified") is not True:
                 raise ValueError(f"Option exchange tick is {freshness}.")
             ltp = float(contract_price := pd.to_numeric(pd.Series([tick.get("ltp")]), errors="coerce").iloc[0])
             if pd.isna(contract_price) or ltp <= 0:
