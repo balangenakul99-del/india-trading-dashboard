@@ -24,14 +24,14 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
                        option_candidate=None, option_rows=None,
                        market=None, nifty=None, bank=None, market_read=None,
                        capital=1500.0, deployment_fraction=0.90,
-                       open_positions=0, quote_fetched_at=None,
+                       open_positions=None, quote_fetched_at=None,
                        exchange_timestamp_verified=False,
                        scenario_count=1000, horizon_bars=12,
                        seed=20261211, now=None, spot_override=None, progress_callback=None):
     """Analyze market, simulate paths, rank contracts and apply risk gates.
 
     Provide either option_rows (preferred: backend ranks all eligible contracts)
-    or a precomputed option_candidate for controlled tests. Option rows require
+    or a precomputed option_candidate for controlled tests. Position count is mandatory; unknown state blocks entry. Option rows require
     verified lot/tick size and recent local fetch time. Local fetch time is not
     exchange-time proof. This function never places, modifies or cancels orders.
     """
