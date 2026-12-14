@@ -1,6 +1,31 @@
 """Central F&O decision orchestrator; analysis only, never submits orders."""
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _verified_fresh_option_tick(candidate, *, now=None, max_age_seconds=30.0,
+                                future_tolerance_seconds=2.0):
+    """Require an explicitly verified, timezone-aware, fresh exchange tick per option."""
+    if not isinstance(candidate, dict) or candidate.get("exchange_timestamp_verified") is not True:
+        return False
+    raw = candidate.get("exchange_timestamp")
+    try:
+        stamp = datetime.fromisoformat(str(raw))
+        if stamp.tzinfo is None:
+            return False
+        current = now or datetime.now(IST)
+        if current.tzinfo is None:
+            return False
+        age = (current.astimezone(IST) - stamp.astimezone(IST)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return -future_tolerance_seconds <= age <= max_age_seconds
+
+
 from backend.decision import assess_option_candidate
 from backend.option_selection import rank_option_candidates
 from backend.risk import validate_paper_entry
@@ -102,7 +127,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             lots=option_candidate.get("lots", 1),
             open_positions=open_positions,
             quote_fetched_at=quote_fetched_at,
-            exchange_timestamp_verified=exchange_timestamp_verified,
+            exchange_timestamp_verified=combined_exchange_verification,
             now=now,
             is_paper=True,
         )
