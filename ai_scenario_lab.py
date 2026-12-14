@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
+from backend.scenario_engine import generate_paths as backend_generate_paths, indicator_projected_path as backend_indicator_projected_path
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -350,7 +351,7 @@ def _render_selected_trade_live_chart(api_key, underlying_label, index_token, op
         if not chart_data.empty:
             live_spot = float(index_quote["ltp"])
             live_option = float(option_quote["ltp"])
-            projected_index, projection_meta = _indicator_projected_path(
+            projected_index, projection_meta = backend_indicator_projected_path(
                 live_spot, technical, research_bias, horizon_bars
             )
             future_x = list(range(len(chart_data), len(chart_data) + int(horizon_bars) + 1))
@@ -564,7 +565,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                             fig_live, use_container_width=True,
                             config={"displayModeBar": False}, key=f"scenario_build_{done}")
 
-                paths, meta = generate_paths(
+                paths, meta = backend_generate_paths(
                     candles, market, nifty, bank, read, 1000, int(horizon),
                     progress_callback=on_progress, spot_override=spot
                 )
@@ -695,7 +696,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     fig.add_trace(go.Scatter(x=x, y=p10, mode="lines", line={"width": 1, "dash": "dot"},
         name="10th percentile", fill="tonexty", fillcolor="rgba(59,130,246,0.08)"))
     fig.add_trace(go.Scatter(x=x, y=median, mode="lines", line={"width": 3}, name="1,000-scenario median"))
-    projected, projection_meta = _indicator_projected_path(
+    projected, projection_meta = backend_indicator_projected_path(
         result["spot"], result.get("technical_analysis"),
         meta.get("research_bias", 0.0), result["horizon"]
     )
