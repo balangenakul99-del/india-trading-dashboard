@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import struct
+import threading
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -194,9 +195,12 @@ class AngelOneWebSocketClient:
         self._on_tick = on_tick or (lambda tick: None)
         self._on_status = on_status or (lambda status, detail=None: None)
         self._app = None
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread = None
 
     def close(self):
         """Close an active WebSocket connection, if one exists."""
+        self._heartbeat_stop.set()
         if self._app is not None:
             self._app.close()
 
@@ -207,9 +211,23 @@ class AngelOneWebSocketClient:
         except ImportError as exc:
             raise RuntimeError("Install websocket-client to use Angel One streaming.") from exc
 
+        def heartbeat(ws):
+            # SmartAPI documents an application-level text ping heartbeat.
+            while not self._heartbeat_stop.wait(25):
+                try:
+                    ws.send("ping")
+                except Exception as exc:
+                    self._on_status("heartbeat_error", str(exc)[:180])
+                    break
+
         def opened(ws):
             ws.send(json.dumps(self._request))
-            self._on_status("connected", "Subscription request sent.")
+            self._heartbeat_stop.clear()
+            self._heartbeat_thread = threading.Thread(
+                target=heartbeat, args=(ws,), name="angel-ws-heartbeat", daemon=True
+            )
+            self._heartbeat_thread.start()
+            self._on_status("connected", "Subscription sent; application heartbeat enabled.")
 
         def message(ws, payload):
             if isinstance(payload, (bytes, bytearray)):
@@ -222,6 +240,7 @@ class AngelOneWebSocketClient:
             self._on_status("error", str(exc)[:300])
 
         def closed(ws, status_code, message_text):
+            self._heartbeat_stop.set()
             self._on_status("closed", f"{status_code}: {message_text}")
 
         self._app = websocket.WebSocketApp(
@@ -229,5 +248,6 @@ class AngelOneWebSocketClient:
             on_message=message, on_error=error, on_close=closed,
         )
         self._on_status("connecting", "Opening Angel One market-data stream.")
-        self._app.run_forever(ping_interval=10, ping_timeout=5)
+        self._app.run_forever()
+        self._heartbeat_stop.set()
         self._on_status("stopped", "WebSocket connection ended.")
