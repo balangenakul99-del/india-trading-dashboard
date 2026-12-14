@@ -74,6 +74,8 @@ def render_angel_stream_fno_research(load_data):
         if st.button("Analyse fresh Angel One stream data", type="primary",
                      key="run_angel_stream_scenario"):
             try:
+                if not snapshot.get("thread_alive") or str(snapshot.get("status", "")).lower() != "connected":
+                    raise ValueError("Angel One WebSocket is not connected. Restart the stream and wait for its connected status.")
                 now = datetime.now(IST)
                 index_tick = fresh_index_tick(ticks, underlying, now=now)
                 option_rows, rejected = fresh_option_rows(
