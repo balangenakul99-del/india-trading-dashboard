@@ -195,8 +195,13 @@ class AngelOneWebSocketClient:
         self._on_status = on_status or (lambda status, detail=None: None)
         self._app = None
 
-    def run_forever(self, *, stop_event=None):
-        """Connect and block until closed; optional stop_event is checked on callbacks."""
+    def close(self):
+        """Close an active WebSocket connection, if one exists."""
+        if self._app is not None:
+            self._app.close()
+
+    def run_forever(self):
+        """Connect and block until close() is called or the connection ends."""
         try:
             import websocket
         except ImportError as exc:
@@ -225,5 +230,4 @@ class AngelOneWebSocketClient:
         )
         self._on_status("connecting", "Opening Angel One market-data stream.")
         self._app.run_forever(ping_interval=10, ping_timeout=5)
-        if stop_event is not None and stop_event.is_set():
-            self._on_status("stopped", "Worker stop requested.")
+        self._on_status("stopped", "WebSocket connection ended.")
