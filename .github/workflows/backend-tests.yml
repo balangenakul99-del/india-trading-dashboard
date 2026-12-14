@@ -1,4 +1,4 @@
-name: Backend policy tests
+name: Backend policy and market-data tests
 
 on:
   push:
@@ -17,8 +17,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install test runner
-        run: python -m pip install --upgrade pip pytest
+        run: python -m pip install --upgrade pip pytest pandas requests
       - name: Compile backend and tests
         run: python -m compileall -q backend tests
-      - name: Run backend policy tests
-        run: python -m pytest -q tests/test_backend_policy.py
+      - name: Run backend policy and adapter tests
+        run: python -m pytest -q tests
