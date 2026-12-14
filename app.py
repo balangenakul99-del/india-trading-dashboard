@@ -14,6 +14,7 @@ import yfinance as yf
 from fno_auto import page_auto_fno
 from ai_scenario_lab import page_scenario_lab
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token
+from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
 from ui_theme import apply_theme
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -964,6 +965,74 @@ def angel_full_quotes(tokens, api_key, client_code, jwt, batch_size=50):
             st.warning(f"{len(unfetched)} instrument quote(s) were not returned by Angel One.")
     return rows
 
+@st.fragment(run_every="2s")
+def render_angel_stream_status():
+    manager = st.session_state.get("angel_stream_manager")
+    if manager is None:
+        st.info("WebSocket stream is not running.")
+        return
+    snapshot = manager.snapshot()
+    status = snapshot["status"].upper()
+    if status == "CONNECTED":
+        st.success("Angel One WebSocket connected · read-only")
+    elif status in ("ERROR", "CLOSED", "STOPPED"):
+        st.warning(f"Angel One stream: {status} · {snapshot['status_detail']}")
+    else:
+        st.info(f"Angel One stream: {status} · {snapshot['status_detail']}")
+    ticks = snapshot["ticks"]
+    if not ticks:
+        st.caption("Waiting for the first exchange tick. A successful socket connection alone is not a live quote.")
+        return
+    now = datetime.now(IST)
+    labels = {"99926000": "NIFTY 50", "99926009": "BANK NIFTY"}
+    columns = st.columns(max(1, len(ticks)))
+    for col, tick in zip(columns, ticks):
+        freshness, age = classify_tick_freshness(tick, now=now)
+        label = labels.get(str(tick["instrument_token"]), str(tick["instrument_token"]))
+        with col:
+            col.metric(label, f"₹{float(tick['ltp']):,.2f}")
+            age_text = f"{age:.1f}s old" if age is not None else "timestamp invalid"
+            if freshness == "FRESH":
+                col.caption(f"FRESH · exchange tick {age_text}")
+            elif freshness == "STALE":
+                col.warning(f"STALE · rejected · {age_text}")
+            elif freshness == "FUTURE":
+                col.warning(f"FUTURE timestamp · rejected · {age_text}")
+            else:
+                col.error("Invalid exchange timestamp · rejected")
+            col.caption(f"Exchange time: {tick.get('exchange_timestamp', '—')}")
+    if not any(classify_tick_freshness(tick, now=now)[0] == "FRESH" for tick in ticks):
+        st.error("No fresh exchange-timestamped prices are available. The trading engine must not use these ticks.")
+
+def render_angel_stream_controls(api_key, client_code, jwt, feed_token):
+    st.markdown("#### Angel One live WebSocket · primary index feed")
+    st.caption("Read-only streaming for NIFTY 50 and BANK NIFTY. The feed runs in this app session only; it is not an unattended background service.")
+    manager = st.session_state.get("angel_stream_manager")
+    if manager is None:
+        manager = AngelOneStreamManager()
+        st.session_state["angel_stream_manager"] = manager
+    left, right = st.columns(2)
+    with left:
+        if st.button("Start live index stream", key="angel_stream_start", disabled=not bool(feed_token)):
+            try:
+                started = manager.start(
+                    api_key=api_key, client_code=client_code,
+                    jwt_token=jwt, feed_token=feed_token,
+                    token_groups=[{"exchangeType": 1, "tokens": ["99926000", "99926009"]}],
+                )
+                if started:
+                    st.success("Stream worker started.")
+                else:
+                    st.info("Stream is already running.")
+            except Exception as exc:
+                st.error(f"Could not start stream ({type(exc).__name__}).")
+    with right:
+        if st.button("Stop live index stream", key="angel_stream_stop"):
+            manager.stop()
+            st.info("Angel One stream disconnected.")
+    render_angel_stream_status()
+
+
 def page_angel_live():
     st.markdown("#### Angel One SmartAPI — read-only connection")
     st.info("This connector calls only login and market-data endpoints. It contains no place-order, modify-order or cancel-order function. Paper trades remain simulated.")
@@ -1011,6 +1080,9 @@ def page_angel_live():
     api_key = st.session_state["angel_api"]
     client_code = st.session_state["angel_client"]
     jwt = st.session_state["angel_jwt"]
+    feed_token = st.session_state.get("angel_feed", "")
+
+    render_angel_stream_controls(api_key, client_code, jwt, feed_token)
 
     live_tabs = st.tabs(["F&O contracts & expiry", "Option chain snapshot", "PCR & OI buildup"])
     with live_tabs[0]:
