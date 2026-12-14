@@ -66,7 +66,10 @@ def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
     except ValueError as exc:
         reasons.append(str(exc))
     try:
-        positions = int(open_positions)
+        position_value = _number(open_positions, "Open-position count")
+        if not position_value.is_integer():
+            raise ValueError
+        positions = int(position_value)
         if positions < 0:
             raise ValueError
         if positions >= MAX_OPEN_POSITIONS:
