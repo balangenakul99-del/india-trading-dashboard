@@ -118,9 +118,18 @@ class AngelOneStreamManager:
             }
             if not client or not thread_alive:
                 return False
+            pending_groups = []
+            for group in token_groups:
+                exchange_type = int(group["exchangeType"])
+                pending = [str(token) for token in group.get("tokens", [])
+                           if (exchange_type, str(token)) not in self._subscriptions]
+                if pending:
+                    pending_groups.append({"exchangeType": exchange_type, "tokens": pending})
+            if not pending_groups:
+                return True
             if len(self._subscriptions | new_keys) > 1000:
                 raise ValueError("Combined stream subscriptions exceed the 1,000-token limit.")
-            sent = client.subscribe(token_groups, mode=mode)
+            sent = client.subscribe(pending_groups, mode=mode)
             if sent:
                 self._subscriptions.update(new_keys)
             return sent
