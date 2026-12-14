@@ -31,3 +31,20 @@ The backend now contains UI-independent market-data, technical-analysis, scenari
 ## Hosting caveat
 
 A backend package is not itself an always-on worker. Streamlit Community Cloud can hibernate, and local files are not durable storage. A separate worker and persistent database require a hosting/storage decision. Keep early migration compatible with the existing free deployment; do not claim continuous background operation where the host cannot provide it.
+
+## Unattended paper operation: current status
+
+**Not approved for unattended entries yet.** The new `backend.unattended` module is a fail-closed readiness policy, not an order runner. It requires all of the following before a separate worker may consider a new paper entry:
+
+- Paper-only mode and the ₹1,500 capital / 90% deployment ceiling.
+- Independently verified exchange timestamps; option quote age at most 30 seconds and underlying signal age at most 6 minutes.
+- Verified position and order snapshots, with no unknown positions or pending/uncertain orders.
+- Verified current NSE session and holiday/special-session calendar.
+- Durable trade storage that survives process and host restarts.
+- An exclusive single-worker lock and an inactive kill switch.
+
+The legacy Streamlit Auto Paper page currently uses Yahoo 5-minute underlying candles. Yahoo is not a verified exchange-timestamped signal feed, so new entries are deliberately blocked there. A valid Angel One option quote can still be used to manage an already-open simulated option position; a failed quote must never be treated as an exit fill.
+
+The MegaBull LTP adapter currently has no exchange timestamp, and the exact MegaBull order/position response schemas have not yet been validated. Therefore the MegaBull central engine remains fail-closed for unattended entry. Do not infer a flat position from an unknown response, and do not retry an uncertain order submission.
+
+A continuously running worker is not hosted by Streamlit Community Cloud. A local Windows worker can be evaluated after the feed, calendar, schema, durable ledger, crash recovery, monitoring and kill-switch stages are complete. Until then, unattended mode must remain disabled.
