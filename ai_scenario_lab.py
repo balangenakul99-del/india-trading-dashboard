@@ -6,7 +6,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from market_analysis import analyze_market, render_market_analysis
-from backend.scenario_engine import generate_paths as backend_generate_paths, indicator_projected_path as backend_indicator_projected_path
+from backend.scenario_engine import indicator_projected_path as backend_indicator_projected_path
+from backend.fno_engine import evaluate_fno_setup
 from backend.option_selection import rank_option_candidates
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
 
@@ -458,7 +459,6 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
             try:
                 candles_15m = load_data(symbol, "10d", "15m")
                 candles_60m = load_data(symbol, "1mo", "60m")
-                technical_analysis = analyze_market(candles, candles_15m, candles_60m)
                 with st.spinner("Fetching current underlying price from MegaBull…"):
                     index_token = get_index_token(master, underlying)
                     spot_quote = get_ltp(api_key, index_token)
@@ -501,11 +501,6 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                         animation_area.plotly_chart(
                             fig_live, use_container_width=True,
                             config={"displayModeBar": False}, key=f"scenario_build_{done}")
-
-                paths, meta = backend_generate_paths(
-                    candles, market, nifty, bank, read, 1000, int(horizon),
-                    progress_callback=on_progress, spot_override=spot
-                )
 
                 expiry_contracts = available[available["expiry_date"] == expiry_date].copy()
                 nearest_strikes = sorted(
@@ -561,27 +556,38 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     budget_scan["LTP"] = budget_scan["ltp"]
                     budget_scan = budget_scan.sort_values("One-lot cost").reset_index(drop=True)
 
-                ranking_error = None
-                try:
-                    ranked, selected = evaluate_option_candidates(
-                        paths, spot, pd.DataFrame(quote_rows), int(horizon),
-                        float(budget), float(deploy_pct)
-                    )
-                    # Do not let option-premium simulation override a conflicting
-                    # multi-timeframe underlying trend assessment.
-                    if selected is not None:
-                        expected_type = "CE" if technical_analysis.get("bias") == "CE bias" else "PE" if technical_analysis.get("bias") == "PE bias" else None
-                        if expected_type is None:
-                            selected = None
-                            ranking_error = "Technical analysis is mixed or incomplete; directional option selection is blocked."
-                        elif selected.get("Type") != expected_type:
-                            selected = None
-                            ranking_error = f"Top-ranked contract conflicts with the technical {expected_type} bias; no trade is selected."
-                except ValueError as rank_exc:
-                    # Preserve the generated paths and graph even if no contract
-                    # passes the IV, freshness or budget filters.
-                    ranked, selected = pd.DataFrame(), None
-                    ranking_error = str(rank_exc)
+                engine_result = evaluate_fno_setup(
+                    candles_5m=candles,
+                    candles_15m=candles_15m,
+                    candles_60m=candles_60m,
+                    option_rows=pd.DataFrame(quote_rows),
+                    market=market,
+                    nifty=nifty,
+                    bank=bank,
+                    market_read=read,
+                    capital=min(float(budget), 1500.0),
+                    deployment_fraction=min(float(deploy_pct) / 100.0, 0.90),
+                    # Until the exact MegaBull position schema is validated, treat
+                    # position state as unknown and block entry rather than assume flat.
+                    open_positions=1,
+                    exchange_timestamp_verified=False,
+                    scenario_count=1000,
+                    horizon_bars=int(horizon),
+                    progress_callback=on_progress,
+                    spot_override=spot,
+                )
+                paths = engine_result.get("scenario_paths")
+                meta = engine_result.get("scenario_meta")
+                technical_analysis = engine_result.get("technical")
+                if paths is None or meta is None:
+                    raise RuntimeError("; ".join(engine_result.get("reasons", ["Central F&O engine could not produce a scenario result."])))
+                ranked = engine_result.get("ranked_candidates")
+                if ranked is None:
+                    ranked = pd.DataFrame()
+                selected = engine_result.get("selected_contract")
+                engine_decision = engine_result.get("decision", "NO_TRADE")
+                engine_reasons = engine_result.get("reasons", [])
+                ranking_error = None if selected is not None else "; ".join(engine_reasons)
 
                 st.session_state["scenario_result"] = {
                     "paths": paths, "meta": meta, "options": ranked,
@@ -596,12 +602,14 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     "strike_scan": int(strike_scan),
                     "ranking_error": ranking_error,
                     "technical_analysis": technical_analysis,
+                    "engine_decision": engine_decision,
+                    "engine_reasons": engine_reasons,
                 }
                 progress.progress(100, text="1,000 / 1,000 paths generated • option checks complete")
-                if ranking_error:
-                    status.warning(f"Generated 1,000 scenarios and fetched {len(quote_rows)} option quotes, but no option passed the filters.")
+                if engine_decision == "NO_TRADE":
+                    status.warning("Scenario ranking complete; entry remains blocked: " + "; ".join(engine_reasons[:3]))
                 else:
-                    status.success(f"Fetched {len(quote_rows)} option quotes from MegaBull and completed the ranking.")
+                    status.success(f"F&O engine assessment: {engine_decision}")
             except Exception as exc:
                 st.error(f"Scenario engine stopped safely: {exc}")
 
@@ -688,7 +696,10 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
             display_scan.columns = ["Contract", "Token", "Strike", "LTP (₹)", "Units per lot", "One-lot premium (₹)", "Fits budget"]
             st.dataframe(display_scan, use_container_width=True, hide_index=True)
     else:
-        st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
+        if result.get("engine_decision") == "NO_TRADE":
+            st.warning("RESEARCH-RANKED CANDIDATE — NO TRADE. " + "; ".join(result.get("engine_reasons", [])[:4]))
+        else:
+            st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
         a, b, c, d = st.columns(4)
         a.metric("Current option LTP", f"₹{selected['Entry LTP']:.2f}")
@@ -725,7 +736,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         test_order_key = f"megabull_order_test_{selected['Token']}"
         if not ready_now:
             st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
-        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=(not market_window) or bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
+        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=(not market_window) or result.get("engine_decision") not in ("BUY_CE", "BUY_PE") or bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
             try:
                 with st.spinner("Submitting one virtual-money LIMIT order…"):
                     live_positions = get_my_positions(api_key)
