@@ -1045,6 +1045,10 @@ def page_angel_live():
         st.success("Angel One SmartAPI session is active for this Streamlit session.")
         st.caption("Authentication tokens are held only in this session's memory and are not written to GitHub or a file.")
         if st.button("Disconnect Angel One session", key="angel_disconnect"):
+            stream_manager = st.session_state.get("angel_stream_manager")
+            if stream_manager is not None:
+                stream_manager.stop()
+                st.session_state.pop("angel_stream_manager", None)
             for key in ["angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time"]:
                 st.session_state.pop(key, None)
             st.rerun()
