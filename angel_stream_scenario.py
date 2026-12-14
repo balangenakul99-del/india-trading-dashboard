@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows
+from backend.angel_stream import classify_tick_freshness
 from backend.fno_engine import evaluate_fno_setup
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -113,6 +114,27 @@ def render_angel_stream_fno_research(load_data):
             return
         result = saved["result"]
         index_tick = saved["index_tick"]
+        current_time = datetime.now(IST)
+        index_freshness, index_age = classify_tick_freshness(index_tick, now=current_time)
+        saved_option_rows = saved["option_rows"]
+        stale_option_count = 0
+        for _, option_row in saved_option_rows.iterrows():
+            option_freshness, _ = classify_tick_freshness({
+                "exchange_timestamp": option_row.get("exchange_timestamp")
+            }, now=current_time)
+            if option_freshness != "FRESH":
+                stale_option_count += 1
+        if index_freshness != "FRESH" or stale_option_count:
+            st.warning(
+                f"This analysis snapshot is no longer fully fresh: index={index_freshness}, "
+                f"stale/invalid option quotes={stale_option_count}. Re-run the analysis "
+                "after receiving new Angel One ticks. No order action is available here."
+            )
+        else:
+            st.success(
+                f"Snapshot freshness check: index FRESH ({index_age:.1f}s); "
+                f"all {len(saved_option_rows)} included option quotes FRESH."
+            )
         st.markdown("##### Verified market inputs")
         left, right = st.columns(2)
         left.metric(f"{underlying} exchange LTP", f"₹{float(index_tick['ltp']):,.2f}")
