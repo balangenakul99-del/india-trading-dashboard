@@ -572,9 +572,9 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     market_read=read,
                     capital=min(float(budget), 1500.0),
                     deployment_fraction=min(float(deploy_pct) / 100.0, 0.90),
-                    # Until the exact MegaBull position schema is validated, treat
-                    # position state as unknown and block entry rather than assume flat.
-                    open_positions=1,
+                    # Until the exact MegaBull position schema is validated, pass
+                    # unknown state so the backend explicitly blocks entry.
+                    open_positions=None,
                     exchange_timestamp_verified=False,
                     scenario_count=1000,
                     horizon_bars=int(horizon),
