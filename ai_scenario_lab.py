@@ -676,7 +676,14 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.markdown("#### 3 · Market Research context")
     st.write("; ".join(meta["evidence"]) if meta["evidence"] else "No directional research adjustment was available.")
     st.caption(f"Bounded research bias: {meta['research_bias']:+.3f}. Headlines are not treated as causal price signals.")
-    st.markdown("#### 4 · Option contract ranking")
+    st.markdown("#### 4 · Central F&O engine verdict")
+    if result.get("engine_decision") == "NO_TRADE":
+        st.warning("NO TRADE · Paper entry is locked until every data-quality and account-state gate passes.")
+    else:
+        st.success(f"F&O engine assessment: {result.get('engine_decision')}")
+    for engine_reason in result.get("engine_reasons", []):
+        st.write("• " + str(engine_reason))
+    st.markdown("#### 5 · Option contract ranking")
     options = result["options"]
     if options.empty:
         st.info("No option candidate passed the validation filters in this run. The generated scenario graph is still available above.")
