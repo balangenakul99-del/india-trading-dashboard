@@ -44,8 +44,15 @@ def generate_paths(candles, market=None, nifty=None, bank=None, read=None,
                    progress_callback=None, spot_override=None):
     if candles is None or candles.empty or "Close" not in candles:
         raise ValueError("No historical candle data is available.")
-    if int(scenario_count) <= 0 or int(horizon_bars) <= 0:
-        raise ValueError("Scenario count and horizon must be positive.")
+    try:
+        scenario_count = int(scenario_count)
+        horizon_bars = int(horizon_bars)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Scenario count and horizon must be whole numbers.") from exc
+    if scenario_count < 1 or scenario_count > 10000:
+        raise ValueError("Scenario count must be between 1 and 10,000.")
+    if horizon_bars < 1 or horizon_bars > 78:
+        raise ValueError("Five-minute scenario horizon must be between 1 and 78 bars.")
     close = pd.to_numeric(candles["Close"], errors="coerce").dropna()
     if len(close) < 40:
         raise ValueError("At least 40 valid historical closes are required.")
