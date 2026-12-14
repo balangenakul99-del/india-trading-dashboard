@@ -28,7 +28,7 @@ def fresh_index_tick(ticks, underlying, *, now=None):
         raise ValueError(f"No Angel One index tick is available for {underlying}.")
     tick = max(matches, key=lambda item: str(item.get("received_at", "")))
     freshness, _ = classify_tick_freshness(tick, now=now)
-    if freshness != "FRESH" or tick.get("exchange_timestamp_verified") is not True:
+    if freshness != "FRESH" or tick.get("exchange_time_verified") is not True:
         raise ValueError(f"Angel One {underlying} index tick is {freshness}; fresh exchange time is required.")
     price = pd.to_numeric(pd.Series([tick.get("ltp")]), errors="coerce").iloc[0]
     if pd.isna(price) or float(price) <= 0:
