@@ -9,7 +9,8 @@ import streamlit as st
 from market_analysis import render_market_analysis
 from backend.scenario_engine import indicator_projected_path as backend_indicator_projected_path
 from backend.fno_engine import evaluate_fno_setup
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order
+from backend.contract_specs import lookup_index_option_spec
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order, get_nse_lot_sizes
 
 IST = ZoneInfo("Asia/Kolkata")
 RISK_FREE_RATE = 0.065
@@ -507,9 +508,15 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                 if shortlist.empty:
                     raise RuntimeError("No near-the-money CE/PE contracts were found for the selected expiry.")
 
+                # MegaBull's instrument master supplies tokens/symbols only.
+                # Obtain the exact permitted lot from NSE for the selected expiry;
+                # index-option tick size is the exchange-published 5 paise.
+                nse_lot_table = get_nse_lot_sizes()
+                contract_spec = lookup_index_option_spec(nse_lot_table, underlying, expiry_date)
+
                 quote_rows = []
                 quote_errors = []
-                st.caption(f"Wide strike scan: {len(nearest_strikes)} strikes × CE/PE (up to {len(shortlist)} contracts). Quotes are fetched with a small bounded worker pool; missing contract specifications are rejected.")
+                st.caption(f"Wide strike scan: {len(nearest_strikes)} strikes × CE/PE (up to {len(shortlist)} contracts). Contract lot {contract_spec['lot_size']} and ₹{contract_spec['tick_size_rupees']:.2f} tick are resolved from NSE reference data. Quotes use a small bounded worker pool.")
                 quote_progress = st.progress(0, text="Fetching MegaBull option LTPs…")
                 total_quotes = len(shortlist)
 
@@ -518,10 +525,8 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                         quote = get_ltp(api_key, contract["token"])
                         if quote.get("exchange") and quote["exchange"].upper() != "NFO":
                             raise RuntimeError("MegaBull did not identify this as an NFO contract.")
-                        csv_lot = pd.to_numeric(pd.Series([contract.get("lot_size")]), errors="coerce").iloc[0]
-                        lot_size = int(csv_lot) if pd.notna(csv_lot) and float(csv_lot) > 0 and float(csv_lot).is_integer() else None
-                        csv_tick = pd.to_numeric(pd.Series([contract.get("tick_size")]), errors="coerce").iloc[0]
-                        tick_size_paise = float(csv_tick) * 100.0 if pd.notna(csv_tick) and float(csv_tick) > 0 else None
+                        lot_size = int(contract_spec["lot_size"])
+                        tick_size_paise = float(contract_spec["tick_size_paise"])
                         return {
                             "symbol": contract["symbol"], "token": contract["token"],
                             "strike_num": float(contract["strike_num"]),
