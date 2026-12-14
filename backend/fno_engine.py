@@ -28,6 +28,8 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             "reasons": [technical.get("reason", "Technical analysis unavailable.")],
             "technical": technical,
             "scenario_meta": None,
+            "paper_only": True,
+            "order_submitted": False,
         }
     if not isinstance(option_candidate, dict):
         return {
@@ -83,6 +85,8 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             "reasons": [f"Risk/decision validation failed safely: {exc}"],
             "technical": technical,
             "scenario_meta": scenario_meta,
+            "paper_only": True,
+            "order_submitted": False,
         }
     return {
         "decision": decision["decision"],
