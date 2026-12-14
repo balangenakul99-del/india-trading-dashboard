@@ -74,3 +74,26 @@ def test_manager_rejects_subscription_when_socket_thread_not_alive():
 
     manager = AngelOneStreamManager()
     assert manager.subscribe([{"exchangeType": 2, "tokens": ["123456"]}]) is False
+
+def test_manager_does_not_resend_duplicate_subscriptions():
+    from backend.angel_stream import AngelOneStreamManager
+
+    class FakeThread:
+        def is_alive(self):
+            return True
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = 0
+        def subscribe(self, token_groups, mode=2):
+            self.calls += 1
+            return True
+
+    manager = AngelOneStreamManager()
+    client = FakeClient()
+    manager._client = client
+    manager._thread = FakeThread()
+    group = [{"exchangeType": 2, "tokens": ["123456"]}]
+    assert manager.subscribe(group) is True
+    assert manager.subscribe(group) is True
+    assert client.calls == 1
