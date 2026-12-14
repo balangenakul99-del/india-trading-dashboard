@@ -7,6 +7,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from backend.market_data import fetch_instrument_master, fetch_ltp
+
 IST = ZoneInfo("Asia/Kolkata")
 BASE_URL = "https://api.megabull.in"
 INSTRUMENTS_HOST = "megabull-open.s3.us-east-1.amazonaws.com"
@@ -48,48 +50,27 @@ def _get_json(path, api_key):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_instrument_master(api_key):
-    """Fetch the latest instrument CSV through MegaBull's documented GET endpoints."""
-    payload = _get_json("/api/marketwatch/instruments", api_key)
-    download_url = payload.get("downloadUrl")
-    parsed = urlparse(str(download_url or ""))
-    if parsed.scheme != "https" or parsed.hostname != INSTRUMENTS_HOST:
-        raise RuntimeError("MegaBull returned an unexpected instrument-download address.")
+    """Fetch and validate MegaBull's instrument CSV through the backend adapter."""
     try:
-        response = requests.get(download_url, timeout=25)
-        response.raise_for_status()
-        frame = pd.read_csv(io.BytesIO(response.content), dtype=str)
-    except Exception:
-        raise RuntimeError("Could not download or read MegaBull's instrument CSV.")
-    if frame.empty:
-        raise RuntimeError("MegaBull's instrument CSV is empty.")
-    frame.columns = [str(col).strip() for col in frame.columns]
-    required = {"tradingSymbol", "instrumentName", "instrumentToken"}
-    if not required.issubset(frame.columns):
-        raise RuntimeError("MegaBull's instrument CSV is missing expected columns.")
-    return frame
+        return fetch_instrument_master(api_key)
+    except Exception as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def get_ltp(api_key, instrument_token):
-    """Read one LTP. The API response has no exchange timestamp, so record local fetch time."""
-    token = str(instrument_token).strip()
-    if not token or not token.isdigit():
-        raise ValueError("Invalid MegaBull instrument token.")
-    payload = _get_json(f"/api/marketwatch/ltp/{token}", api_key)
+    """Read a validated MegaBull LTP; local fetch time is not exchange time."""
     try:
-        ltp = float(payload.get("ltp"))
-    except (TypeError, ValueError):
-        raise RuntimeError(f"MegaBull returned no usable LTP for token {token}.")
-    if ltp <= 0:
-        raise RuntimeError(f"MegaBull returned a non-positive LTP for token {token}.")
-    returned_token = str(payload.get("instrumentToken", token))
-    if returned_token != token:
-        raise RuntimeError(f"MegaBull returned a different instrument token for {token}.")
+        quote = fetch_ltp(api_key, instrument_token)
+    except Exception as exc:
+        raise RuntimeError(str(exc)) from exc
     return {
-        "instrumentToken": token,
-        "displayName": str(payload.get("displayName", "")),
-        "exchange": str(payload.get("exchange", "")),
-        "ltp": ltp,
-        "fetched_at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S"),
+        "instrumentToken": quote["instrument_token"],
+        "displayName": quote["symbol"],
+        "exchange": quote["exchange"],
+        "ltp": quote["ltp"],
+        "fetched_at": quote["fetched_at"],
+        "exchange_timestamp": quote["exchange_timestamp"],
+        "exchange_time_verified": quote["exchange_time_verified"],
     }
 
 
