@@ -41,3 +41,27 @@ def test_orchestrator_no_trade_on_missing_candidate():
     )
     assert result["decision"] == "NO_TRADE"
     assert result["order_submitted"] is not True
+
+
+
+def test_selected_option_requires_its_own_fresh_verified_exchange_tick():
+    from backend.fno_engine import _verified_fresh_option_tick
+
+    now = pd.Timestamp("2026-12-14T11:00:10+05:30").to_pydatetime()
+    fresh = {
+        "exchange_timestamp": "2026-12-14T11:00:00+05:30",
+        "exchange_timestamp_verified": True,
+    }
+    assert _verified_fresh_option_tick(fresh, now=now) is True
+
+    stale = dict(fresh, exchange_timestamp="2026-12-14T10:59:39+05:30")
+    assert _verified_fresh_option_tick(stale, now=now) is False
+
+    future = dict(fresh, exchange_timestamp="2026-12-14T11:00:13+05:30")
+    assert _verified_fresh_option_tick(future, now=now) is False
+
+    unverified = dict(fresh, exchange_timestamp_verified=False)
+    assert _verified_fresh_option_tick(unverified, now=now) is False
+
+    naive = dict(fresh, exchange_timestamp="2026-12-14T11:00:00")
+    assert _verified_fresh_option_tick(naive, now=now) is False
