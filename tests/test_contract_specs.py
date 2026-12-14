@@ -3,7 +3,7 @@ import pytest
 
 from backend.contract_specs import (
     ContractSpecError, INDEX_OPTION_TICK_SIZE_PAISE,
-    lookup_index_option_spec,
+    fetch_nse_lot_sizes, lookup_index_option_spec,
 )
 
 
@@ -36,3 +36,29 @@ def test_missing_expiry_lot_is_rejected_not_guessed():
 def test_unsupported_underlying_is_rejected():
     with pytest.raises(ContractSpecError, match="Unsupported"):
         lookup_index_option_spec(_lot_frame(), "FINNIFTY", "15DEC2026")
+
+
+class _Response:
+    status_code = 200
+    content = b"UNDERLYING,SYMBOL,DEC-26\\nNIFTY 50,NIFTY,65\\nNIFTY BANK,BANKNIFTY,30\\n"
+
+    def raise_for_status(self):
+        return None
+
+
+class _Session:
+    def __init__(self):
+        self.called = None
+
+    def get(self, url, headers, timeout):
+        self.called = (url, headers, timeout)
+        return _Response()
+
+
+def test_fetch_uses_official_nse_csv_and_validates_columns():
+    session = _Session()
+    frame = fetch_nse_lot_sizes(session=session)
+    assert list(frame["SYMBOL"]) == ["NIFTY", "BANKNIFTY"]
+    assert "User-Agent" in session.called[1]
+    spec = lookup_index_option_spec(frame, "NIFTY", "15DEC2026")
+    assert spec["lot_size"] == 65
