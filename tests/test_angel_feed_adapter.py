@@ -44,7 +44,7 @@ def test_fresh_option_tick_maps_to_contract_with_exchange_timestamp():
     )
     assert not rejected
     assert rows.iloc[0]["lot_size"] == 65
-    assert rows.iloc[0]["exchange_timestamp_verified"] is True
+    assert bool(rows.iloc[0]["exchange_timestamp_verified"]) is True
     assert rows.iloc[0]["exchange_timestamp"] == "2026-12-14T11:00:00+05:30"
 
 
