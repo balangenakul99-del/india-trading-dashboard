@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from backend.unattended import validate_auto_paper_config
+
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -81,6 +83,10 @@ def get_config():
 
 
 def save_config(capital, lot_size, margin, risk_pct, daily_loss_pct, costs_bps, enabled):
+    validate_auto_paper_config(
+        capital=capital, lot_size=lot_size, risk_pct=risk_pct,
+        daily_loss_pct=daily_loss_pct, costs_bps=costs_bps,
+    )
     with _db() as con:
         existing = con.execute("SELECT COUNT(*) AS n FROM trades").fetchone()["n"]
         row = con.execute("SELECT * FROM config WHERE id=1").fetchone()
@@ -291,13 +297,16 @@ def _option_quote(token, quote_fetcher, api_key, client_code, jwt):
         parsed = parsed.tz_localize(IST)
     else:
         parsed = parsed.tz_convert(IST)
-    if (pd.Timestamp.now(tz=IST) - parsed).total_seconds() > 180:
-        raise ValueError("Angel One option quote is older than 3 minutes; stale quotes are rejected.")
+    quote_age = (pd.Timestamp.now(tz=IST) - parsed).total_seconds()
+    if quote_age < -2 or quote_age > 30:
+        raise ValueError("Angel One quote timestamp is future-dated or older than 30 seconds; unattended execution is blocked.")
     return ltp, quote_time
 
 
 def process_option_bar(underlying, candles, master, quote_fetcher, api_key, client_code, jwt,
-                       stop_pct=30.0, target_pct=50.0):
+                       stop_pct=30.0, target_pct=50.0,
+                       underlying_timestamp_verified=False,
+                       trading_session_verified=False):
     """Paper-buy ATM CE on bullish cross and ATM PE on bearish cross using Angel One quotes."""
     if candles is None or candles.empty or len(candles) < 35:
         return "Waiting for sufficient 5-minute underlying candles."
@@ -322,6 +331,14 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
     cfg = get_config()
     if not cfg or not cfg["enabled"]:
         return "Automatic paper engine is paused."
+    try:
+        validate_auto_paper_config(
+            capital=cfg["capital"], lot_size=cfg["lot_size"],
+            risk_pct=cfg["risk_pct"], daily_loss_pct=cfg["daily_loss_pct"],
+            costs_bps=cfg["costs_bps"],
+        )
+    except ValueError as exc:
+        return f"Paper engine blocked by account policy: {exc}"
     with _db() as con:
         last = con.execute("SELECT value FROM meta WHERE key=?", (f"last_option_bar_{underlying}",)).fetchone()
         new_bar = not last or last["value"] != bar_time
@@ -352,6 +369,13 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             return f"Holding {pos['option_symbol']}; latest option LTP ₹{ltp:.2f}."
         if not new_bar:
             return "No new completed 5-minute signal candle."
+        # Existing positions can still be managed from valid option quotes, but
+        # entries require exchange-timestamped underlying bars and a verified
+        # exchange session/holiday calendar. Yahoo candles do not meet this gate.
+        if not underlying_timestamp_verified:
+            return "Entry blocked: underlying signal candle has no verified exchange timestamp."
+        if not trading_session_verified:
+            return "Entry blocked: NSE trading-session/holiday status is not independently verified."
         if not (cross_up or cross_down):
             return "No EMA 9/21 crossover on the latest completed candle."
         option_type = "CE" if cross_up else "PE"
@@ -382,9 +406,17 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
         lot_size = int(float(contract["lotsize"]))
         premium_cost = ltp*lot_size
         summary = _account_summary(con,cfg)
+        if summary["open_count"] > 0:
+            return "Entry blocked: an existing paper position is already open."
         risk_budget = summary["balance"]*float(cfg["risk_pct"])/100.0
         day = now.date().isoformat()
-        day_pnl = con.execute("SELECT COALESCE(SUM(net_pnl),0) AS p FROM option_trades WHERE status='CLOSED' AND substr(exit_time,1,10)=?",(day,)).fetchone()["p"]
+        day_pnl = con.execute("""
+            SELECT COALESCE(SUM(net_pnl),0) AS p FROM (
+                SELECT net_pnl, status, exit_time FROM trades
+                UNION ALL
+                SELECT net_pnl, status, exit_time FROM option_trades
+            ) WHERE status='CLOSED' AND substr(exit_time,1,10)=?
+        """,(day,)).fetchone()["p"]
         loss_limit = float(cfg["capital"])*float(cfg["daily_loss_pct"])/100.0
         if premium_cost > risk_budget or premium_cost > summary["balance"]:
             return f"Signal skipped: one lot premium ₹{premium_cost:,.2f} exceeds risk budget ₹{risk_budget:,.2f}."
@@ -413,12 +445,17 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     st.info("Option paper trades use Angel One SmartAPI read-only FULL quotes. No broker order endpoint is called. Connect the Angel One session in the Angel One Live Data tab first. Market-data access does not require the static IP used for API order execution; no order execution is enabled.")
     cfg = get_config()
     if cfg is None:
-        cfg = {"capital": 100000.0, "lot_size": 1, "margin_per_lot": 0.0,
+        cfg = {"capital": 1500.0, "lot_size": 1, "margin_per_lot": 0.0,
                "risk_pct": 0.5, "daily_loss_pct": 2.0, "costs_bps": 5.0, "enabled": 0}
+    if float(cfg.get("capital", 0) or 0) > 1500.0:
+        st.error("Legacy paper-account capital exceeds the ₹1,500 safety cap. The engine is forced OFF; correct the account configuration before proceeding.")
+        cfg = dict(cfg)
+        cfg["enabled"] = 0
+        cfg["capital"] = 1500.0
     st.markdown("#### Virtual account and risk constraints")
     with st.form("auto_fno_config"):
         c1, c2, c3 = st.columns(3)
-        capital = c1.number_input("Starting virtual capital (₹)", min_value=1000.0, value=float(cfg["capital"]), step=10000.0)
+        capital = c1.number_input("Starting virtual capital (₹)", min_value=1000.0, max_value=1500.0, value=min(1500.0, max(1000.0, float(cfg["capital"]))), step=100.0)
         lot_size = c2.number_input("Verified units per lot", min_value=1, max_value=100000, value=int(cfg["lot_size"]), step=1)
         margin = c3.number_input("Legacy futures margin (not used, ₹)", min_value=0.0, value=float(cfg["margin_per_lot"]), step=5000.0)
         c4, c5, c6 = st.columns(3)
@@ -437,7 +474,7 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
     cfg = get_config() or cfg
     if not cfg["enabled"]:
         st.info("Engine paused. Save settings with the enable box checked to start automatic paper simulation.")
-    st.caption("This AI Auto Paper workspace is configured for OPTIONS BUYING only. Futures are not automatically traded here. The margin-per-lot field is retained for the separate futures calculator and is not used by the options engine.")
+    st.caption("This AI Auto Paper workspace is configured for OPTIONS BUYING only. New automatic entries remain blocked until an exchange-timestamped underlying feed and verified NSE session calendar are connected. Futures are not automatically traded here.")
     st.markdown("#### Automatic option buying")
     st.caption("Bullish EMA cross → buy nearest-ATM CE. Bearish EMA cross → buy nearest-ATM PE. One lot maximum; premium-paid risk only. This first version does not short options or automate multi-leg spreads.")
     angel_ready = bool(st.session_state.get("angel_jwt") and st.session_state.get("angel_api") and st.session_state.get("angel_client"))
@@ -461,7 +498,9 @@ def page_auto_fno(load_data, angel_instrument_master=None, angel_full_quotes=Non
                     option_candles = load_data(option_symbol_map[option_underlying],"5d","5m")
                     if cfg["enabled"] and angel_full_quotes:
                         option_status = process_option_bar(option_underlying,option_candles,angel_master,angel_full_quotes,
-                            st.session_state["angel_api"],st.session_state["angel_client"],st.session_state["angel_jwt"])
+                            st.session_state["angel_api"],st.session_state["angel_client"],st.session_state["angel_jwt"],
+                            underlying_timestamp_verified=False,
+                            trading_session_verified=False)
                         st.write(f"**Options engine:** {option_status}")
                     else:
                         st.write("**Options engine:** paused or quote connector unavailable.")
