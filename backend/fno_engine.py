@@ -109,6 +109,8 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             "lots": 1,
             "expected_return": selected["Expected return"],
             "profitable_probability": selected["Profit probability"],
+            "exchange_timestamp": selected.get("Exchange timestamp"),
+            "exchange_timestamp_verified": selected.get("Exchange timestamp verified") is True,
         }
         quote_fetched_at = quote_fetched_at or selected["Quote time"]
 
@@ -116,6 +118,10 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
         return _result("NO_TRADE", ["Option candidate has an invalid shape."],
                        technical, scenario_meta, ranked_candidates=ranked,
                        scenario_paths=paths)
+    # A healthy global stream is not enough: this exact option must have
+    # its own verified, timezone-aware exchange timestamp within 30 seconds.
+    option_tick_verified = _verified_fresh_option_tick(option_candidate, now=now)
+    combined_exchange_verification = bool(exchange_timestamp_verified and option_tick_verified)
     try:
         premium = option_candidate.get("premium")
         lot_size = option_candidate.get("lot_size")
