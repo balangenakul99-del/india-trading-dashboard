@@ -329,8 +329,9 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
         return "Underlying data is stale; option paper execution paused."
     bar_time = str(stamp)
     cfg = get_config()
-    if not cfg or not cfg["enabled"]:
-        return "Automatic paper engine is paused."
+    if not cfg:
+        return "Set up the paper account first."
+    config_error = None
     try:
         validate_auto_paper_config(
             capital=cfg["capital"], lot_size=cfg["lot_size"],
@@ -338,7 +339,7 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             costs_bps=cfg["costs_bps"],
         )
     except ValueError as exc:
-        return f"Paper engine blocked by account policy: {exc}"
+        config_error = str(exc)
     with _db() as con:
         last = con.execute("SELECT value FROM meta WHERE key=?", (f"last_option_bar_{underlying}",)).fetchone()
         new_bar = not last or last["value"] != bar_time
@@ -367,6 +368,10 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
                     (ltp,gross,costs,gross-costs,_now(),reason,quote_time,pos["id"]))
                 return f"Closed simulated {pos['option_symbol']} at ₹{ltp:.2f} ({reason})."
             return f"Holding {pos['option_symbol']}; latest option LTP ₹{ltp:.2f}."
+        if not cfg["enabled"]:
+            return "Automatic entries are paused; no new position will be opened."
+        if config_error:
+            return f"New entry blocked by account policy: {config_error}"
         if not new_bar:
             return "No new completed 5-minute signal candle."
         # Existing positions can still be managed from valid option quotes, but
