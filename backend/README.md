@@ -20,13 +20,13 @@ The backend is the single source of truth for F&O decisions. Streamlit is intend
 - Maximum premium deployment is 90% (₹1,350 at the default capital).
 - One open position and one lot per entry until a validated history supports a deliberate policy change.
 - No assumed/fallback lot size for automated decisions.
-- A local API fetch timestamp is not an exchange timestamp. Automated entry is blocked until exchange-time freshness can be independently verified.
+- A local API fetch timestamp is not an exchange timestamp. Automated entry is blocked until exchange-time freshness can be independently verified. Unknown or unvalidated position state also blocks entry; do not assume a flat account.
 - Missing, stale, conflicting or malformed inputs result in NO_TRADE.
 - HTTP order acceptance is not a fill. No retry after uncertain submission; reconcile first.
 
 ## Migration plan
 
-The backend now contains UI-independent market-data, technical-analysis, scenario-generation, risk, decision and F&O orchestration modules. The Streamlit Scenario Lab calls backend technical-analysis, scenario-generation and option-ranking services. Candidate ranking requires contract lot/tick specifications from the instrument master; no guessed lot-size or tick-size fallback is allowed. Subsequent stages move market-data adapters, option-contract selection, analysis, scenario generation, paper execution and durable storage behind service interfaces, then convert Streamlit pages to clients. Do not remove existing UI or ledgers until parity tests and migration checks pass.
+The backend now contains UI-independent market-data, technical-analysis, scenario-generation, risk, decision and F&O orchestration modules. The Streamlit Scenario Lab now calls the central F&O orchestrator, which invokes backend technical-analysis, scenario-generation, option-ranking and risk services. MegaBull instrument/LTP reads are routed through the backend market-data adapter. Candidate ranking requires contract lot/tick specifications from the instrument master; no guessed lot-size or tick-size fallback is allowed. Subsequent stages move market-data adapters, option-contract selection, analysis, scenario generation, paper execution and durable storage behind service interfaces, then convert Streamlit pages to clients. Do not remove existing UI or ledgers until parity tests and migration checks pass.
 
 ## Hosting caveat
 
