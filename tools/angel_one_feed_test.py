@@ -76,14 +76,23 @@ def main():
         print("\n[1/3] Checking public IP and authenticating...")
         jwt_token, feed_token = login(session, api_key, client_code, pin, totp_secret)
         print("[OK] Login succeeded. Session tokens remain hidden in memory.")
-        ticks = {"count": 0}
+        ticks = {"count": 0, "fresh": 0, "stale": 0, "future": 0}
         def on_tick(tick):
             ticks["count"] += 1
             stamp = tick["exchange_timestamp"]
             age = (datetime.now(IST) - datetime.fromisoformat(stamp)).total_seconds()
+            if age < -2:
+                ticks["future"] += 1
+                freshness = "FUTURE/REJECTED"
+            elif age > 30:
+                ticks["stale"] += 1
+                freshness = "STALE/REJECTED"
+            else:
+                ticks["fresh"] += 1
+                freshness = "FRESH"
             print(f"[TICK {ticks['count']}] {tick['exchange']} token={tick['instrument_token']} "
                   f"LTP=₹{tick['ltp']:.2f} exchange_time={stamp} "
-                  f"received={tick['received_at']} age={age:.1f}s")
+                  f"received={tick['received_at']} age={age:.1f}s status={freshness}")
         def on_status(status, detail=None):
             if status in ("connecting", "connected", "closed", "error", "stopped", "control"):
                 print(f"[WS] {status}: {(detail or '')[:160]}")
@@ -104,10 +113,16 @@ def main():
         finally:
             timer.cancel()
         print("\n[3/3] Result")
-        if ticks["count"]:
-            print(f"[PASS] Received {ticks['count']} parsed tick(s) with exchange timestamps.")
+        if ticks["fresh"]:
+            print(f"[PASS] Received {ticks['fresh']} fresh tick(s); {ticks['stale']} stale and "
+                  f"{ticks['future']} future-dated tick(s) rejected.")
             print("This verifies only this session and selected instrument.")
             return 0
+        if ticks["stale"] or ticks["future"]:
+            print(f"[FAIL] WebSocket delivered {ticks['count']} tick(s), but none passed freshness "
+                  f"checks ({ticks['stale']} stale, {ticks['future']} future-dated).")
+            print("Do not use these prices for trading. Retry during NSE market hours.")
+            return 1
         print("[INCOMPLETE] Login worked, but no ticks arrived in 45 seconds.")
         print("Run during NSE market hours and verify token/exchange and SmartAPI market-data access.")
         print("Login success alone does not prove streaming works.")
