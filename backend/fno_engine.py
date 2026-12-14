@@ -2,44 +2,46 @@
 from __future__ import annotations
 
 from backend.decision import assess_option_candidate
+from backend.option_selection import rank_option_candidates
 from backend.risk import validate_paper_entry
 from backend.scenario_engine import generate_paths
 from backend.technical_analysis import analyze_market
 
 
-def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
-                       option_candidate, market=None, nifty=None, bank=None,
-                       market_read=None, capital=1500.0,
-                       deployment_fraction=0.90, open_positions=0,
-                       quote_fetched_at=None,
-                       exchange_timestamp_verified=False,
-                       scenario_count=1000, horizon_bars=12, seed=20261211,
-                       now=None):
-    """Return a complete, explainable F&O assessment.
+def _result(decision, reasons, technical, scenario_meta=None, **extra):
+    return {
+        "decision": decision,
+        "reasons": list(reasons),
+        "technical": technical,
+        "scenario_meta": scenario_meta,
+        "paper_only": True,
+        "order_submitted": False,
+        **extra,
+    }
 
-    option_candidate requires: option_type, premium, lot_size, expected_return,
-    profitable_probability. This function never places or modifies an order.
-    Any missing evidence or failed risk validation yields NO_TRADE.
+
+def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
+                       option_candidate=None, option_rows=None,
+                       market=None, nifty=None, bank=None, market_read=None,
+                       capital=1500.0, deployment_fraction=0.90,
+                       open_positions=0, quote_fetched_at=None,
+                       exchange_timestamp_verified=False,
+                       scenario_count=1000, horizon_bars=12,
+                       seed=20261211, now=None):
+    """Analyze market, simulate paths, rank contracts and apply risk gates.
+
+    Provide either option_rows (preferred: backend ranks all eligible contracts)
+    or a precomputed option_candidate for controlled tests. Option rows require
+    verified lot/tick size and recent local fetch time. Local fetch time is not
+    exchange-time proof. This function never places, modifies or cancels orders.
     """
     technical = analyze_market(candles_5m, candles_15m, candles_60m)
     if not technical.get("available"):
-        return {
-            "decision": "NO_TRADE",
-            "reasons": [technical.get("reason", "Technical analysis unavailable.")],
-            "technical": technical,
-            "scenario_meta": None,
-            "paper_only": True,
-            "order_submitted": False,
-        }
-    if not isinstance(option_candidate, dict):
-        return {
-            "decision": "NO_TRADE",
-            "reasons": ["No option candidate was supplied."],
-            "technical": technical,
-            "scenario_meta": None,
-            "paper_only": True,
-            "order_submitted": False,
-        }
+        return _result("NO_TRADE",
+                       [technical.get("reason", "Technical analysis unavailable.")],
+                       technical)
+    if option_candidate is None and (option_rows is None or option_rows.empty):
+        return _result("NO_TRADE", ["No option contracts were supplied."], technical)
     try:
         paths, scenario_meta = generate_paths(
             candles_5m, market=market, nifty=nifty, bank=bank,
@@ -47,13 +49,42 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             horizon_bars=horizon_bars, seed=seed,
         )
     except (ValueError, TypeError, ArithmeticError) as exc:
-        return {
-            "decision": "NO_TRADE",
-            "reasons": [f"Scenario engine unavailable: {exc}"],
-            "technical": technical,
-            "scenario_meta": None,
+        return _result("NO_TRADE", [f"Scenario engine unavailable: {exc}"], technical)
+
+    ranked = None
+    if option_candidate is None:
+        try:
+            ranked, selected = rank_option_candidates(
+                paths=paths,
+                spot=scenario_meta["spot"],
+                option_rows=option_rows,
+                horizon_bars=horizon_bars,
+                budget=capital,
+                deploy_pct=float(deployment_fraction) * 100.0,
+                now=now,
+            )
+        except (ValueError, TypeError, ArithmeticError) as exc:
+            return _result("NO_TRADE", [f"Option selection failed safely: {exc}"],
+                           technical, scenario_meta, ranked_candidates=ranked)
+        if selected is None:
+            return _result(
+                "NO_TRADE",
+                ["No option met the positive expected-return and 55% simulated profitable-close thresholds."],
+                technical, scenario_meta, ranked_candidates=ranked,
+            )
+        option_candidate = {
+            "option_type": selected["Type"],
+            "premium": selected["Entry LTP"],
+            "lot_size": selected["Lot size"],
+            "lots": 1,
+            "expected_return": selected["Expected return"],
+            "profitable_probability": selected["Profit probability"],
         }
-    del paths  # Simulation metadata is retained; option repricing is performed by the candidate evaluator.
+        quote_fetched_at = quote_fetched_at or selected["Quote time"]
+
+    if not isinstance(option_candidate, dict):
+        return _result("NO_TRADE", ["Option candidate has an invalid shape."],
+                       technical, scenario_meta, ranked_candidates=ranked)
     try:
         premium = option_candidate.get("premium")
         lot_size = option_candidate.get("lot_size")
@@ -82,20 +113,11 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             quote_validation=risk,
         )
     except Exception as exc:
-        return {
-            "decision": "NO_TRADE",
-            "reasons": [f"Risk/decision validation failed safely: {exc}"],
-            "technical": technical,
-            "scenario_meta": scenario_meta,
-            "paper_only": True,
-            "order_submitted": False,
-        }
-    return {
-        "decision": decision["decision"],
-        "reasons": decision["reasons"],
-        "technical": technical,
-        "scenario_meta": scenario_meta,
-        "risk": risk,
-        "paper_only": True,
-        "order_submitted": False,
-    }
+        return _result("NO_TRADE",
+                       [f"Risk/decision validation failed safely: {exc}"],
+                       technical, scenario_meta, ranked_candidates=ranked)
+    return _result(
+        decision["decision"], decision["reasons"], technical, scenario_meta,
+        risk=risk, selected_candidate=option_candidate,
+        ranked_candidates=ranked,
+    )
