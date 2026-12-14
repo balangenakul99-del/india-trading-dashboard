@@ -175,7 +175,10 @@ def rank_option_candidates(paths, spot, option_rows, horizon_bars,
                 "Expected close low": float(close_low), "Expected close high": float(close_high),
                 "Implied volatility": iv, "Quote time": str(quote_time),
                 "Exchange timestamp": row.get("exchange_timestamp"),
-                "Exchange timestamp verified": row.get("exchange_timestamp_verified") is True,
+                "Exchange timestamp verified": (
+                    row.get("exchange_timestamp_verified") is True
+                    or (type(row.get("exchange_timestamp_verified")).__name__ == "bool_" and bool(row.get("exchange_timestamp_verified")))
+                ),
                 "Score": score,
             })
         except Exception as exc:
