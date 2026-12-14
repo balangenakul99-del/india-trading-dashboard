@@ -55,6 +55,14 @@ The app reads this secret at runtime and does not print it. MegaBull's LTP endpo
 
 The Scenario Lab uses MegaBull instrument tokens and LTP snapshots to compare option contracts. It simulates option values with Black–Scholes and constant IV. It does not model the full IV surface, bid/ask spread, depth, queue position, slippage or guaranteed fills. A suggested limit derived from LTP is not an ask price.
 
+### Angel One SmartAPI WebSocket 2.0
+
+The backend now includes `backend/angel_websocket.py`, a read-only WebSocket 2.0 protocol adapter. It validates subscription requests and parses documented LTP, QUOTE and SNAP_QUOTE binary packets, preserving Angel One's exchange timestamp separately from local receive time. FULL/SNAP_QUOTE data can include OI and best-five market depth.
+
+The adapter is a backend foundation, not a claim that the live stream has already been authenticated or verified in production. It is not yet wired into the Streamlit dashboard or the unattended paper worker. A local worker must own the long-lived socket, reconnect policy, durable tick cache and health monitoring; Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
+
+Angel One's SmartAPI guidance says static IP is not mandatory for APIs other than Orders and GTT; its 1 April 2026 update requires registered static IP for API order execution. This project does not call order, GTT, modify or cancel endpoints.
+
 ### Angel One SmartAPI
 
 The F&O Desk optionally connects to Angel One for read-only market data: login, instrument master, FULL quotes, option Greeks, PCR and OI buildup. It does not call Angel One place-order, modify-order or cancel-order endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
