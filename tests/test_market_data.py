@@ -42,6 +42,19 @@ def test_ltp_adapter_rejects_token_mismatch():
         raise AssertionError("Token mismatch should fail closed")
 
 
+def test_ltp_adapter_rejects_missing_exchange_or_token():
+    for payload in (
+        {"instrumentToken": "12345", "ltp": 25000},
+        {"exchange": "NSE", "ltp": 25000},
+    ):
+        try:
+            fetch_ltp("test-key", "12345", session=FakeSession(payload))
+        except MarketDataError:
+            pass
+        else:
+            raise AssertionError("Missing quote identity fields must fail closed")
+
+
 def test_ltp_adapter_rejects_invalid_price():
     try:
         fetch_ltp("test-key", "12345", session=FakeSession({
