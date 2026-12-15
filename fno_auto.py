@@ -4,6 +4,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+from backend.angel_credentials import (
+    CredentialStoreUnavailable, delete_saved_credentials,
+    load_saved_credentials, save_credentials, totp_now,
+)
+from backend.live_trading import live_trading_status
 
 from backend.auto_fno import (
     get_auto_paper_dashboard,
@@ -27,41 +32,92 @@ def _clear_angel_session():
         st.session_state.pop(key, None)
 
 
+def _cloud_credentials():
+    try:
+        secrets = st.secrets
+        values = {
+            "api_key": str(secrets.get("ANGEL_API_KEY", "")).strip(),
+            "client_code": str(secrets.get("ANGEL_CLIENT_CODE", "")).strip(),
+            "mpin": str(secrets.get("ANGEL_MPIN", "")).strip(),
+            "totp_secret": str(secrets.get("ANGEL_TOTP_SECRET", "")).strip(),
+        }
+        return values if all(values.values()) else None
+    except Exception:
+        return None
+
+def _establish_session(angel_login, credentials):
+    code = totp_now(credentials["totp_secret"])
+    session = angel_login(credentials["api_key"], credentials["client_code"], credentials["mpin"], code)
+    st.session_state["angel_jwt"] = session["jwtToken"]
+    st.session_state["angel_feed"] = session.get("feedToken", "")
+    st.session_state["angel_client"] = credentials["client_code"]
+    st.session_state["angel_api"] = credentials["api_key"]
+    st.session_state["angel_login_time"] = datetime.now(IST).isoformat()
+
 def _connect_broker(angel_login):
     if st.session_state.get("angel_jwt"):
         return True
-    saved_api = ""
-    try:
-        saved_api = st.secrets.get("ANGEL_API_KEY", "")
-    except Exception:
-        pass
+    cloud_credentials = _cloud_credentials()
+    local_credentials = None
+    store_message = ""
+    if cloud_credentials is None:
+        try:
+            local_credentials = load_saved_credentials()
+        except CredentialStoreUnavailable as exc:
+            store_message = str(exc)
+        except Exception:
+            store_message = "Secure credential storage is unavailable on this host."
+    saved = cloud_credentials or local_credentials
+    if saved and not st.session_state.get("angel_auto_login_attempted"):
+        st.session_state["angel_auto_login_attempted"] = True
+        try:
+            with st.spinner("Reconnecting to your linked Angel One account…"):
+                _establish_session(angel_login, saved)
+            st.rerun()
+        except Exception as exc:
+            st.error("Saved Angel One login failed (" + type(exc).__name__ + "). Re-enter credentials or check broker access.")
     with st.form("auto_fno_angel_login"):
-        st.markdown("**Connect Angel One market data**")
-        api_key = st.text_input("SmartAPI API key", value=saved_api, type="password")
+        st.markdown("**Link Angel One account**")
+        api_key = st.text_input("SmartAPI API key", type="password")
         client_code = st.text_input("Client code")
         mpin = st.text_input("MPIN", type="password")
-        totp = st.text_input("Current 6-digit TOTP", max_chars=6, type="password")
+        totp_secret = st.text_input("Authenticator setup key (Base32)", type="password", help="Required for automatic reconnection. This is not the rotating 6-digit code.")
+        totp_code = st.text_input("Current 6-digit TOTP (one-time login)", max_chars=6, type="password")
+        remember = st.checkbox("Remember securely on this Windows PC", value=False)
         submitted = st.form_submit_button("Connect read-only feed", use_container_width=True)
     if submitted:
-        if not all((api_key.strip(), client_code.strip(), mpin.strip(), totp.strip())):
-            st.error("Complete all four fields.")
-        elif not totp.strip().isdigit() or len(totp.strip()) != 6:
-            st.error("Enter the current six-digit authenticator code.")
+        if not all((api_key.strip(), client_code.strip(), mpin.strip())):
+            st.error("Enter the API key, client code and MPIN.")
+        elif remember and not totp_secret.strip():
+            st.error("Enter your authenticator setup key to remember the account.")
+        elif not remember and not (totp_code.strip().isdigit() and len(totp_code.strip()) == 6):
+            st.error("Enter a current six-digit TOTP or choose secure remembering with the setup key.")
         else:
+            credentials = {"api_key": api_key.strip(), "client_code": client_code.strip(), "mpin": mpin.strip(), "totp_secret": totp_secret.strip().replace(" ", "").upper()}
             try:
+                code = totp_now(credentials["totp_secret"]) if remember else totp_code.strip()
                 with st.spinner("Connecting to Angel One…"):
-                    session = angel_login(api_key.strip(), client_code.strip(), mpin.strip(), totp.strip())
+                    session = angel_login(credentials["api_key"], credentials["client_code"], credentials["mpin"], code)
                 st.session_state["angel_jwt"] = session["jwtToken"]
                 st.session_state["angel_feed"] = session.get("feedToken", "")
-                st.session_state["angel_client"] = client_code.strip()
-                st.session_state["angel_api"] = api_key.strip()
+                st.session_state["angel_client"] = credentials["client_code"]
+                st.session_state["angel_api"] = credentials["api_key"]
                 st.session_state["angel_login_time"] = datetime.now(IST).isoformat()
+                if remember:
+                    try:
+                        save_credentials(credentials)
+                        st.success("Account linked in the operating-system credential vault.")
+                    except CredentialStoreUnavailable as exc:
+                        st.warning("Connected for this session, but secure remembering is unavailable: " + str(exc))
                 st.rerun()
             except Exception as exc:
-                st.error(f"Angel One connection failed: {type(exc).__name__}. Check broker access and registered static-IP requirements.")
-    st.caption("Read-only market data only. A registered static IP may be required even for data-only SmartAPI access. Credentials and tokens are not displayed or written to GitHub.")
+                st.error("Angel One connection failed: " + type(exc).__name__ + ". Check broker access and registered static-IP requirements.")
+    if cloud_credentials is not None:
+        st.caption("Deployment-managed Angel One secrets are configured; new sessions can reconnect automatically.")
+    elif store_message:
+        st.caption(store_message)
+    st.caption("For Streamlit Cloud, configure ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_MPIN and ANGEL_TOTP_SECRET in App Settings > Secrets. The app cannot write Cloud Secrets itself.")
     return False
-
 
 def _load_option_master(master_loader):
     cached = st.session_state.get("auto_fno_master")
@@ -115,6 +171,13 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     st.title("Automatic F&O")
     st.caption("Search one index option · arm automatic paper mode · monitor the engine")
     st.warning("PAPER TRADING ONLY · No broker order, modify, cancel or GTT endpoint is present.")
+    live_status = live_trading_status()
+    with st.expander("Real-money trading · safety status", expanded=True):
+        st.error("LIVE ORDER ROUTING LOCKED")
+        st.write("Real-money execution is not enabled. Verified market-data and account-safety gates are incomplete.")
+        for reason in live_status["blockers"]:
+            st.write("• " + reason)
+        st.caption("No broker order will be sent by this build.")
 
     if not _connect_broker(angel_login):
         return
@@ -131,6 +194,15 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             else:
                 _clear_angel_session()
                 st.rerun()
+        if st.button("Forget linked credentials", use_container_width=True, key="auto_fno_forget"):
+            try:
+                delete_saved_credentials(st.session_state.get("angel_client", ""))
+                _clear_angel_session()
+                st.session_state.pop("angel_auto_login_attempted", None)
+                st.success("Saved credentials removed from this PC.")
+                st.rerun()
+            except CredentialStoreUnavailable as exc:
+                st.warning(str(exc))
 
     try:
         master = _load_option_master(master_loader)
