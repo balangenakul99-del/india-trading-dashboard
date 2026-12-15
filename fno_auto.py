@@ -125,8 +125,12 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         st.caption(f"Session: {st.session_state.get('angel_login_time', 'active')}")
     with top_right:
         if st.button("Disconnect", use_container_width=True, key="auto_fno_disconnect"):
-            _clear_angel_session()
-            st.rerun()
+            account = get_auto_paper_dashboard()
+            if account["open_positions"]:
+                st.warning("Disconnect is blocked while a paper position is open. Keep market-data access available so the backend can continue checking simulated exits.")
+            else:
+                _clear_angel_session()
+                st.rerun()
 
     try:
         master = _load_option_master(master_loader)
