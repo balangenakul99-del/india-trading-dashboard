@@ -194,7 +194,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                     underlying, token,
                 )
                 if ok:
-                    st.success("Index and selected option subscriptions requested.")
+                    st.success("Index stream started. The selected option will subscribe automatically when connected.")
                 else:
                     st.warning("Stream did not accept the subscription. Check the connection and retry.")
             except Exception as exc:
@@ -202,7 +202,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     with s2:
         if st.button("Stop market feed", use_container_width=True):
             manager.stop()
-            st.info("Market stream stopped. Automatic paper processing is paused.")
+            st.info("WebSocket stopped. New entries remain blocked; open paper positions still use fresh quote checks when available.")
 
     stream = manager.snapshot()
     if stream.get("thread_alive") and str(stream.get("status", "")).lower() == "connected":
@@ -232,14 +232,14 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     cfg = get_config()
     enabled = bool((cfg or {}).get("enabled", 0))
     if enabled:
-        if st.button("PAUSE AUTOMATIC PAPER TRADING", type="primary", use_container_width=True):
+        if st.button("PAUSE AUTOMATIC PAPER MODE", type="primary", use_container_width=True):
             try:
                 set_auto_paper_enabled(False, lot_size)
                 st.rerun()
             except Exception as exc:
                 st.error(str(exc))
     else:
-        if st.button("START AUTOMATIC PAPER TRADING", type="primary", use_container_width=True):
+        if st.button("ARM AUTOMATIC PAPER MODE", type="primary", use_container_width=True):
             try:
                 set_auto_paper_enabled(True, lot_size)
                 st.rerun()
