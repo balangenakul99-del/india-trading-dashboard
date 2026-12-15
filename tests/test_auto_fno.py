@@ -106,3 +106,33 @@ def test_option_quote_rejects_non_finite_or_non_positive_prices(bad_ltp):
             lambda tokens, api, client, jwt: [{"ltp": bad_ltp}],
             "api", "client", "jwt",
         )
+
+
+
+def test_open_paper_position_stop_is_managed_without_underlying_candles(tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import pandas as pd
+
+    monkeypatch.setattr(auto_fno, "DB_PATH", tmp_path / "paper.sqlite3")
+    auto_fno.save_config(1500, 65, 0, 0.5, 2, 5, True)
+    entry_time = "2026-12-15T10:00:00+05:30"
+    with auto_fno._db() as con:
+        con.execute(
+            """INSERT INTO option_trades
+            (underlying,option_symbol,token,expiry,strike,option_type,lots,lot_size,
+             entry,stop,target,status,entry_time,entry_bar)
+            VALUES ('NIFTY','NIFTY26DEC25000CE','123','31DEC2026',25000,'CE',1,65,
+                    100,70,150,'OPEN',?,?)""",
+            (entry_time, entry_time),
+        )
+    monkeypatch.setattr(auto_fno, "_option_quote", lambda *args: (60.0, entry_time))
+    now = datetime(2026, 12, 15, 11, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    status = auto_fno.process_option_bar(
+        "NIFTY", pd.DataFrame(), None, lambda *args: [],
+        "api", "client", "jwt", now=now,
+    )
+    trades = auto_fno.get_option_trades()
+    assert status.startswith("Closed simulated")
+    assert trades.iloc[0]["status"] == "CLOSED"
+    assert trades.iloc[0]["exit_reason"] == "Premium stop"
