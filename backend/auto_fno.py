@@ -307,31 +307,25 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
                        stop_pct=30.0, target_pct=50.0,
                        underlying_timestamp_verified=False,
                        trading_session_verified=False,
-                       selected_contract_token=None):
-    """Paper-buy ATM CE on bullish cross and ATM PE on bearish cross using Angel One quotes."""
-    if candles is None or candles.empty or len(candles) < 35:
-        return "Waiting for sufficient 5-minute underlying candles."
-    if master is None or master.empty:
-        return "Load Angel One's current NFO contract master first."
-    m = _metrics(candles)
-    if len(m) < 3:
-        return "Waiting for indicator warm-up."
-    bar = m.iloc[-2]
-    previous = m.iloc[-3]
-    stamp = pd.Timestamp(m.index[-2])
-    if stamp.tzinfo is None:
-        stamp = stamp.tz_localize(IST)
-    else:
-        stamp = stamp.tz_convert(IST)
-    now = pd.Timestamp.now(tz=IST)
-    if now.weekday() >= 5 or not (datetime.strptime("09:15","%H:%M").time() <= now.time() <= datetime.strptime("15:30","%H:%M").time()):
-        return "Outside regular NSE hours; option paper execution paused."
-    if (now - stamp).total_seconds() > 15 * 60:
-        return "Underlying data is stale; option paper execution paused."
-    bar_time = str(stamp)
+                       selected_contract_token=None, now=None):
+    """Manage an open simulated option first; fail closed on every new entry."""
     cfg = get_config()
     if not cfg:
         return "Set up the paper account first."
+    current = now or pd.Timestamp.now(tz=IST)
+    if current.tzinfo is None:
+        current = current.tz_localize(IST)
+    else:
+        current = current.tz_convert(IST)
+    market_open = (
+        current.weekday() < 5
+        and datetime.strptime("09:15", "%H:%M").time()
+        <= current.time()
+        <= datetime.strptime("15:30", "%H:%M").time()
+    )
+    if not market_open:
+        return "Outside regular NSE hours; option paper processing paused."
+
     config_error = None
     try:
         validate_auto_paper_config(
@@ -341,79 +335,134 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
         )
     except ValueError as exc:
         config_error = str(exc)
+
+    bar = previous = None
+    bar_time = None
+    new_bar = False
+    cross_up = cross_down = False
+    if candles is not None and not candles.empty and len(candles) >= 35:
+        metrics = _metrics(candles)
+        if len(metrics) >= 3:
+            candidate_bar = metrics.iloc[-2]
+            candidate_previous = metrics.iloc[-3]
+            stamp = pd.Timestamp(metrics.index[-2])
+            if stamp.tzinfo is None:
+                stamp = stamp.tz_localize(IST)
+            else:
+                stamp = stamp.tz_convert(IST)
+            age = (current - stamp).total_seconds()
+            if -2 <= age <= 15 * 60:
+                bar = candidate_bar
+                previous = candidate_previous
+                bar_time = str(stamp)
+                cross_up = previous["fast"] <= previous["slow"] and bar["fast"] > bar["slow"]
+                cross_down = previous["fast"] >= previous["slow"] and bar["fast"] < bar["slow"]
+
     with _db() as con:
-        last = con.execute("SELECT value FROM meta WHERE key=?", (f"last_option_bar_{underlying}",)).fetchone()
-        new_bar = not last or last["value"] != bar_time
-        if new_bar:
-            con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (f"last_option_bar_{underlying}",bar_time))
-        pos = con.execute("SELECT * FROM option_trades WHERE status='OPEN' ORDER BY id DESC LIMIT 1").fetchone()
-        cross_up = previous["fast"] <= previous["slow"] and bar["fast"] > bar["slow"]
-        cross_down = previous["fast"] >= previous["slow"] and bar["fast"] < bar["slow"]
+        if bar_time is not None:
+            last = con.execute(
+                "SELECT value FROM meta WHERE key=?",
+                (f"last_option_bar_{underlying}",),
+            ).fetchone()
+            new_bar = not last or last["value"] != bar_time
+            if new_bar:
+                con.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                    (f"last_option_bar_{underlying}", bar_time),
+                )
+
+        # Exits are evaluated before entry gates and do not depend on Yahoo candles.
+        pos = con.execute(
+            "SELECT * FROM option_trades WHERE status='OPEN' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
         if pos:
             try:
-                ltp, quote_time = _option_quote(pos["token"],quote_fetcher,api_key,client_code,jwt)
+                ltp, quote_time = _option_quote(
+                    pos["token"], quote_fetcher, api_key, client_code, jwt
+                )
             except Exception as exc:
-                return f"Open option held; quote unavailable, no simulated exit: {exc}"
+                return f"Open option held; fresh quote unavailable, no simulated exit: {exc}"
             stop_hit = ltp <= float(pos["stop"])
             target_hit = ltp >= float(pos["target"])
-            reverse = new_bar and ((pos["option_type"]=="CE" and cross_down) or (pos["option_type"]=="PE" and cross_up))
-            expiry_day = str(pos["expiry"]) == now.strftime("%d%b%Y").upper()
-            eod_exit = now.time() >= datetime.strptime("15:20","%H:%M").time()
+            reverse = bool(
+                new_bar and bar is not None
+                and ((pos["option_type"] == "CE" and cross_down)
+                     or (pos["option_type"] == "PE" and cross_up))
+            )
+            expiry_day = str(pos["expiry"]) == current.strftime("%d%b%Y").upper()
+            eod_exit = current.time() >= datetime.strptime("15:20", "%H:%M").time()
             if stop_hit or target_hit or reverse or expiry_day or eod_exit:
-                reason = "Premium stop" if stop_hit else ("Premium target" if target_hit else ("Expiry-day square-off" if expiry_day else ("End-of-day square-off" if eod_exit else "Underlying EMA reversal")))
-                units = int(pos["lots"])*int(pos["lot_size"])
-                gross = (ltp-float(pos["entry"]))*units
-                costs = (ltp+float(pos["entry"]))*units*float(cfg["costs_bps"])/10000.0
-                con.execute("""UPDATE option_trades SET exit=?,gross_pnl=?,costs=?,net_pnl=?,
+                reason = (
+                    "Premium stop" if stop_hit else
+                    "Premium target" if target_hit else
+                    "Expiry-day square-off" if expiry_day else
+                    "End-of-day square-off" if eod_exit else
+                    "Underlying EMA reversal"
+                )
+                units = int(pos["lots"]) * int(pos["lot_size"])
+                gross = (ltp - float(pos["entry"])) * units
+                costs = (ltp + float(pos["entry"])) * units * float(cfg["costs_bps"]) / 10000.0
+                con.execute(
+                    """UPDATE option_trades SET exit=?,gross_pnl=?,costs=?,net_pnl=?,
                     status='CLOSED',exit_time=?,exit_reason=?,quote_time=? WHERE id=?""",
-                    (ltp,gross,costs,gross-costs,_now(),reason,quote_time,pos["id"]))
+                    (ltp, gross, costs, gross-costs, _now(), reason, quote_time, pos["id"]),
+                )
                 return f"Closed simulated {pos['option_symbol']} at ₹{ltp:.2f} ({reason})."
             return f"Holding {pos['option_symbol']}; latest option LTP ₹{ltp:.2f}."
+
         if not cfg["enabled"]:
             return "Automatic entries are paused; no new position will be opened."
         if config_error:
             return f"New entry blocked by account policy: {config_error}"
+        if bar is None:
+            return "Entry blocked: no sufficiently fresh completed 5-minute underlying candle."
         if not new_bar:
             return "No new completed 5-minute signal candle."
-        # Existing positions can still be managed from valid option quotes, but
-        # entries require exchange-timestamped underlying bars and a verified
-        # exchange session/holiday calendar. Yahoo candles do not meet this gate.
         if not underlying_timestamp_verified:
             return "Entry blocked: underlying signal candle has no verified exchange timestamp."
         if not trading_session_verified:
             return "Entry blocked: NSE trading-session/holiday status is not independently verified."
+        if master is None or master.empty:
+            return "Entry blocked: load Angel One's current NFO contract master first."
         if not (cross_up or cross_down):
             return "No EMA 9/21 crossover on the latest completed candle."
+
         option_type = "CE" if cross_up else "PE"
         candidates = master[
-            (master["name"].astype(str).str.upper()==underlying.upper()) &
-            (master["instrumenttype"].astype(str).str.upper()=="OPTIDX") &
-            (master["symbol"].astype(str).str.endswith(option_type))
+            (master["name"].astype(str).str.upper() == underlying.upper())
+            & (master["instrumenttype"].astype(str).str.upper() == "OPTIDX")
+            & (master["symbol"].astype(str).str.endswith(option_type))
         ].copy()
         if candidates.empty:
             return f"No current {underlying} {option_type} contracts in Angel One master."
-        candidates["expiry_dt"] = pd.to_datetime(candidates["expiry"],format="%d%b%Y",errors="coerce")
-        today = now.date()
-        candidates = candidates[candidates["expiry_dt"].dt.date >= today]
+        candidates["expiry_dt"] = pd.to_datetime(
+            candidates["expiry"], format="%d%b%Y", errors="coerce"
+        )
+        candidates = candidates[candidates["expiry_dt"].dt.date >= current.date()]
         if candidates.empty:
             return "No unexpired contracts available."
         if selected_contract_token is not None:
             selected_token = str(selected_contract_token).strip()
-            candidates = candidates[candidates["token"].astype(str).str.strip().eq(selected_token)]
+            candidates = candidates[
+                candidates["token"].astype(str).str.strip().eq(selected_token)
+            ]
             if candidates.empty:
                 return "Selected contract is expired or does not match the current signal direction; no entry."
         expiry = candidates["expiry_dt"].min()
-        candidates = candidates[candidates["expiry_dt"]==expiry].copy()
-        candidates["strike_num"] = pd.to_numeric(candidates["strike"],errors="coerce")/100.0
-        spot = float(bar["close"])
+        candidates = candidates[candidates["expiry_dt"] == expiry].copy()
+        candidates["strike_num"] = pd.to_numeric(candidates["strike"], errors="coerce") / 100.0
         candidates = candidates.dropna(subset=["strike_num"])
         if candidates.empty:
             return "Contract master has no valid strikes."
-        contract = candidates.loc[(candidates["strike_num"]-spot).abs().idxmin()]
+        spot = float(bar["close"])
+        contract = candidates.loc[(candidates["strike_num"] - spot).abs().idxmin()]
         try:
-            ltp, quote_time = _option_quote(contract["token"],quote_fetcher,api_key,client_code,jwt)
+            ltp, quote_time = _option_quote(
+                contract["token"], quote_fetcher, api_key, client_code, jwt
+            )
         except Exception as exc:
             return f"Signal found but option quote failed; trade skipped: {exc}"
+
         lot_size_value = float(contract["lotsize"])
         tick_size_value = float(contract["tick_size"])
         if (not math.isfinite(lot_size_value) or lot_size_value <= 0
@@ -421,38 +470,51 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
                 or not math.isfinite(tick_size_value) or tick_size_value <= 0):
             return "Entry blocked: selected contract has invalid lot-size or tick-size specifications."
         lot_size = int(lot_size_value)
-        premium_cost = ltp*lot_size
-        summary = _account_summary(con,cfg)
+        premium_cost = ltp * lot_size
+        summary = _account_summary(con, cfg)
         if summary["open_count"] > 0:
             return "Entry blocked: an existing paper position is already open."
-        risk_budget = summary["balance"]*float(cfg["risk_pct"])/100.0
-        stop = ltp*(1-stop_pct/100.0)
-        target = ltp*(1+target_pct/100.0)
-        planned_stop_loss = (ltp-stop)*lot_size
+        risk_budget = summary["balance"] * float(cfg["risk_pct"]) / 100.0
+        stop = ltp * (1 - stop_pct / 100.0)
+        target = ltp * (1 + target_pct / 100.0)
+        planned_stop_loss = (ltp - stop) * lot_size
         deployment_limit = min(summary["balance"], float(cfg["capital"])) * 0.90
-        day = now.date().isoformat()
-        day_pnl = con.execute("""
-            SELECT COALESCE(SUM(net_pnl),0) AS p FROM (
+        day = current.date().isoformat()
+        day_pnl = con.execute(
+            """SELECT COALESCE(SUM(net_pnl),0) AS p FROM (
                 SELECT net_pnl, status, exit_time FROM trades
                 UNION ALL
                 SELECT net_pnl, status, exit_time FROM option_trades
-            ) WHERE status='CLOSED' AND substr(exit_time,1,10)=?
-        """,(day,)).fetchone()["p"]
-        loss_limit = float(cfg["capital"])*float(cfg["daily_loss_pct"])/100.0
+            ) WHERE status='CLOSED' AND substr(exit_time,1,10)=?""",
+            (day,),
+        ).fetchone()["p"]
+        loss_limit = float(cfg["capital"]) * float(cfg["daily_loss_pct"]) / 100.0
         if premium_cost > deployment_limit:
-            return f"Signal skipped: one-lot premium ₹{premium_cost:,.2f} exceeds the 90% deployment limit ₹{deployment_limit:,.2f}."
+            return (
+                f"Signal skipped: one-lot premium ₹{premium_cost:,.2f} exceeds "
+                f"the 90% deployment limit ₹{deployment_limit:,.2f}."
+            )
         if planned_stop_loss > risk_budget:
-            return f"Signal skipped: estimated stop loss ₹{planned_stop_loss:,.2f} exceeds per-trade risk budget ₹{risk_budget:,.2f}."
+            return (
+                f"Signal skipped: estimated stop loss ₹{planned_stop_loss:,.2f} "
+                f"exceeds per-trade risk budget ₹{risk_budget:,.2f}."
+            )
         if float(day_pnl or 0) <= -loss_limit:
             return "Signal skipped: daily paper loss limit reached."
-        con.execute("""INSERT INTO option_trades
+        con.execute(
+            """INSERT INTO option_trades
             (underlying,option_symbol,token,expiry,strike,option_type,lots,lot_size,
              entry,stop,target,status,entry_time,entry_bar,ema_spread,atr_pct,rsi,quote_time)
             VALUES (?,?,?,?,?,?,1,?,?,?,?,'OPEN',?,?,?,?,?,?,?)""",
-            (underlying,str(contract["symbol"]),str(contract["token"]),str(contract["expiry"]),
-             float(contract["strike_num"]),option_type,lot_size,ltp,stop,target,_now(),bar_time,
-             float(bar["spread_pct"]),float(bar["atr_pct"]),float(bar["rsi"]),quote_time))
-        return f"Opened simulated BUY {contract['symbol']} at ₹{ltp:.2f}; premium at risk ₹{premium_cost:,.2f}."
+            (underlying, str(contract["symbol"]), str(contract["token"]),
+             str(contract["expiry"]), float(contract["strike_num"]), option_type,
+             lot_size, ltp, stop, target, _now(), bar_time,
+             float(bar["spread_pct"]), float(bar["atr_pct"]), float(bar["rsi"]), quote_time),
+        )
+        return (
+            f"Opened simulated BUY {contract['symbol']} at ₹{ltp:.2f}; "
+            f"premium outlay ₹{premium_cost:,.2f}."
+        )
 
 
 def get_option_trades():
