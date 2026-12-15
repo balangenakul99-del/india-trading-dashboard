@@ -18,6 +18,7 @@ from backend.auto_fno import (
     set_auto_paper_enabled,
 )
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
+from backend.exchange_candles import ExchangeCandleAggregator
 
 IST = ZoneInfo("Asia/Kolkata")
 INDEX_TOKENS = {"NIFTY": "99926000", "BANKNIFTY": "99926009"}
@@ -313,6 +314,29 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             col.caption(f"{freshness} · {age:.1f}s" if age is not None else freshness)
     else:
         st.info("Waiting for exchange-timestamped index and option ticks.")
+
+    # Display-only exchange-time candles. These are deliberately not passed into
+    # the paper strategy until session/calendar and full signal validation exist.
+    index_token = INDEX_TOKENS[underlying]
+    history = manager.tick_history(1, index_token)
+    candle_builder = ExchangeCandleAggregator()
+    for tick in history:
+        try:
+            received_at = datetime.fromisoformat(str(tick["received_at"]))
+            candle_builder.add_tick(tick, now=received_at)
+        except (KeyError, TypeError, ValueError):
+            continue
+    live_bars = candle_builder.completed_bars(1, index_token)
+    st.markdown("**Angel One exchange-time 5-minute chart**")
+    if not live_bars.empty:
+        st.line_chart(live_bars[["Close"]].tail(60), height=230)
+        st.caption(
+            f"{len(live_bars)} completed candles · exchange timestamps · "
+            "current unfinished candle excluded · display only"
+        )
+        st.dataframe(live_bars.tail(8), use_container_width=True)
+    else:
+        st.info("Collecting enough live ticks to complete the first 5-minute candle.")
 
     cfg = get_config()
     enabled = bool((cfg or {}).get("enabled", 0))
