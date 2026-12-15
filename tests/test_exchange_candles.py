@@ -24,12 +24,11 @@ def tick(second, price, sequence, *, volume=1000, token="99926000"):
 def test_builds_ohlc_from_exchange_time_ticks_only():
     agg = ExchangeCandleAggregator()
     now = datetime(2026, 12, 15, 10, 5, 1, tzinfo=IST)
-    assert agg.add_ticks([
-        tick(1, 100, 1, volume=1000),
-        tick(20, 105, 2, volume=1010),
-        tick(50, 98, 3, volume=1025),
-        tick(59, 103, 4, volume=1030),
-    ], now=now) == 4
+    items = [tick(1, 100, 1, volume=1000), tick(20, 105, 2, volume=1010),
+             tick(50, 98, 3, volume=1025), tick(59, 103, 4, volume=1030)]
+    for item in items:
+        stamp = datetime.fromisoformat(item["exchange_timestamp"])
+        assert agg.add_tick(item, now=stamp.replace(microsecond=0) + __import__("datetime").timedelta(seconds=1))
     bars = agg.completed_bars(1, "99926000", now=now)
     assert len(bars) == 1
     row = bars.iloc[0]
@@ -43,13 +42,14 @@ def test_builds_ohlc_from_exchange_time_ticks_only():
 def test_partial_current_bar_is_not_returned():
     agg = ExchangeCandleAggregator()
     now = datetime(2026, 12, 15, 10, 4, 59, tzinfo=IST)
-    assert agg.add_tick(tick(20, 100, 1), now=now)
+    item = tick(20, 100, 1)
+    assert agg.add_tick(item, now=datetime(2026, 12, 15, 10, 0, 21, tzinfo=IST))
     assert agg.completed_bars(1, "99926000", now=now).empty
 
 
 def test_duplicate_sequence_timestamp_is_rejected():
     agg = ExchangeCandleAggregator()
-    now = datetime(2026, 12, 15, 10, 1, 0, tzinfo=IST)
+    now = datetime(2026, 12, 15, 10, 0, 21, tzinfo=IST)
     item = tick(20, 100, 7)
     assert agg.add_tick(item, now=now)
     assert not agg.add_tick(item, now=now)
@@ -57,7 +57,7 @@ def test_duplicate_sequence_timestamp_is_rejected():
 
 def test_out_of_order_tick_is_rejected():
     agg = ExchangeCandleAggregator()
-    now = datetime(2026, 12, 15, 10, 1, 0, tzinfo=IST)
+    now = datetime(2026, 12, 15, 10, 0, 31, tzinfo=IST)
     assert agg.add_tick(tick(30, 101, 2), now=now)
     assert not agg.add_tick(tick(20, 100, 1), now=now)
 
@@ -85,7 +85,7 @@ def test_unverified_tick_is_rejected():
 
 def test_token_histories_are_isolated():
     agg = ExchangeCandleAggregator()
-    now = datetime(2026, 12, 15, 10, 1, 0, tzinfo=IST)
+    now = datetime(2026, 12, 15, 10, 0, 21, tzinfo=IST)
     assert agg.add_tick(tick(20, 100, 1, token="111"), now=now)
     assert not agg.tick_history(1, "222")
     assert agg.tick_history(1, "111")
