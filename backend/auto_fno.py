@@ -1,7 +1,8 @@
-"""Free, paper-only automatic index-futures research engine.
+"""Backend-owned automatic F&O paper engine.
 
-Prices are Yahoo Finance underlying-index proxies, not exchange futures quotes.
-This module never sends broker orders.
+This module performs contract-aware option simulation, account/risk checks and
+paper-ledger updates. It never sends broker orders. Yahoo candles are research
+context only and cannot authorize new entries without verified exchange data.
 """
 import json
 from contextlib import contextmanager
@@ -518,3 +519,23 @@ def get_auto_paper_dashboard():
         "open_trade": opened.iloc[0].to_dict() if not opened.empty else None,
         "trades": trades,
     }
+
+
+
+def run_auto_paper_cycle(
+    underlying, selected_contract_token, candle_loader, quote_fetcher,
+    api_key, client_code, jwt, *, stream_connected=False,
+):
+    """Backend orchestration for one UI refresh; new entries remain fail-closed."""
+    symbol = "^NSEI" if str(underlying).upper() == "NIFTY" else "^NSEBANK"
+    candles = candle_loader(symbol, "5d", "5m")
+    status = process_option_bar(
+        str(underlying).upper(), candles, None, quote_fetcher,
+        api_key, client_code, jwt,
+        underlying_timestamp_verified=False,
+        trading_session_verified=False,
+        selected_contract_token=selected_contract_token,
+    )
+    if not stream_connected:
+        return "Market WebSocket disconnected; new entries are blocked. " + status
+    return status
