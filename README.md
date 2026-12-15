@@ -74,7 +74,19 @@ The compact Automatic F&O workspace uses the adapter to subscribe to the selecte
 
 Angel One SmartAPI forum guidance dated 7 October 2026 states that the broker applies registered static-IP requirements across SmartAPI app types, including data-only access, even though the NSE framework mandates static IP for API order placement. A changing mobile-data IP may therefore prevent even read-only API access. Confirm the current requirement in the account-specific SmartAPI dashboard. The current project is read-only and does not call order, GTT, modify or cancel endpoints.
 
-### Angel One SmartAPI
+### Remembered Angel One connection
+
+- On Windows, the app can save the API key, client code, MPIN and TOTP setup secret in the native Windows Credential Manager through Python `keyring`; it does not write them to a plain-text file or SQLite.
+- On a fresh local app session, it generates a current TOTP locally and requests a fresh Angel One login session. JWT and feed tokens remain in Streamlit session memory and are never stored in the credential vault.
+- To link once, enter the API key, client code, MPIN and authenticator Base32 setup secret, then select **Remember securely on this Windows PC**. A rotating six-digit TOTP by itself cannot be remembered for future logins.
+- On Streamlit Community Cloud, the app cannot access the user's Windows Credential Manager or write to deployment Secrets. For automatic reconnect there, configure `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_MPIN` and `ANGEL_TOTP_SECRET` in the app's Settings → Secrets. This is deployment-level secret storage, not per-user vault storage; do not use a shared public deployment for personal broker credentials.
+- Use **Forget linked credentials** to remove the local vault record. If no native OS vault is available, remembering is refused rather than falling back to plaintext storage.
+
+## Real-money trading status
+
+A separate live-mode status panel is present, but **live broker order routing remains locked**. This build intentionally has no place-order, modify-order, cancel-order or GTT calls. Live execution must not be enabled until verified exchange-time strategy bars, official NSE session/holiday checks, broker positions and pending-order reconciliation, durable order/fill storage, exclusive worker locking, crash recovery, independent kill switch, idempotent order handling, margin checks and validated risk controls are complete. The current strategy also has not passed end-to-end paper validation. The existing automatic engine remains paper-only.
+
+## Angel One SmartAPI
 
 The app connects to Angel One for read-only login, instrument-master lookup, WebSocket index/option ticks and FULL option quotes used to monitor simulated positions. It does not call place-order, modify-order, cancel-order or GTT endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
 
