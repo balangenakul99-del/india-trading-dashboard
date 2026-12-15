@@ -39,12 +39,14 @@ def save_credentials(credentials: dict) -> None:
     keyring = _keyring_module()
     payload = {key: str(credentials[key]).strip() for key in required}
     keyring.set_password(SERVICE_NAME, payload["client_code"], json.dumps(payload))
+    keyring.set_password(SERVICE_NAME, "__default_account__", payload["client_code"])
 
 
 def load_saved_credentials(client_code: str | None = None) -> dict | None:
     keyring = _keyring_module()
     if not client_code:
-        # The account identifier is deliberately not enumerated or exposed by the vault.
+        client_code = keyring.get_password(SERVICE_NAME, "__default_account__")
+    if not client_code:
         return None
     raw = keyring.get_password(SERVICE_NAME, str(client_code).strip())
     if not raw:
@@ -66,7 +68,11 @@ def delete_saved_credentials(client_code: str) -> None:
     try:
         keyring.delete_password(SERVICE_NAME, str(client_code).strip())
     except Exception:
-        # Deleting a missing record is an idempotent operation.
+        pass
+    try:
+        if keyring.get_password(SERVICE_NAME, "__default_account__") == str(client_code).strip():
+            keyring.delete_password(SERVICE_NAME, "__default_account__")
+    except Exception:
         pass
 
 
