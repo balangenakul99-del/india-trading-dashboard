@@ -537,3 +537,23 @@ def get_auto_paper_dashboard():
         "open_trade_kind": open_trade_kind,
         "trades": option_trades,
     }
+
+
+
+def run_auto_paper_cycle(
+    underlying, selected_contract_token, master, candle_loader, quote_fetcher,
+    api_key, client_code, jwt, *, stream_connected=False,
+):
+    """Backend orchestration for one UI refresh; new entries remain fail-closed."""
+    symbol = "^NSEI" if str(underlying).upper() == "NIFTY" else "^NSEBANK"
+    candles = candle_loader(symbol, "5d", "5m")
+    status = process_option_bar(
+        str(underlying).upper(), candles, master, quote_fetcher,
+        api_key, client_code, jwt,
+        underlying_timestamp_verified=False,
+        trading_session_verified=False,
+        selected_contract_token=selected_contract_token,
+    )
+    if not stream_connected:
+        return "Market WebSocket disconnected; new entries are blocked. " + status
+    return status
