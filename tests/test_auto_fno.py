@@ -66,3 +66,32 @@ def test_cycle_delegates_strategy_and_keeps_unverified_entry_gates_closed(monkey
     assert captured["kwargs"]["underlying_timestamp_verified"] is False
     assert captured["kwargs"]["trading_session_verified"] is False
     assert captured["kwargs"]["selected_contract_token"] == "98765"
+
+
+
+def test_dashboard_reconciles_legacy_futures_positions_and_daily_pnl(tmp_path, monkeypatch):
+    monkeypatch.setattr(auto_fno, "DB_PATH", tmp_path / "paper.sqlite3")
+    auto_fno.save_config(1500, 65, 0, 0.5, 2, 5, False)
+    today = auto_fno._now()
+    with auto_fno._db() as con:
+        con.execute(
+            """INSERT INTO trades
+            (symbol,side,lots,lot_size,entry,stop,target,exit,gross_pnl,costs,net_pnl,
+             status,entry_time,exit_time,entry_bar,exit_reason,created_at)
+            VALUES ('NIFTY','LONG',1,65,100,95,110,105,325,5,320,
+                    'CLOSED',?,?,?,'Target',?)""",
+            (today, today, today, today),
+        )
+        con.execute(
+            """INSERT INTO trades
+            (symbol,side,lots,lot_size,entry,stop,target,status,entry_time,entry_bar,created_at)
+            VALUES ('BANKNIFTY','SHORT',1,15,50000,50100,49800,
+                    'OPEN',?,?,?)""",
+            (today, today, today),
+        )
+    dashboard = auto_fno.get_auto_paper_dashboard()
+    assert dashboard["balance"] == 1820
+    assert dashboard["realised_pnl"] == 320
+    assert dashboard["daily_pnl"] == 320
+    assert dashboard["open_positions"] == 1
+    assert dashboard["open_trade_kind"] == "future"
