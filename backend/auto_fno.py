@@ -396,13 +396,13 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
         candidates = candidates[candidates["expiry_dt"].dt.date >= today]
         if candidates.empty:
             return "No unexpired contracts available."
-        expiry = candidates["expiry_dt"].min()
-        candidates = candidates[candidates["expiry_dt"]==expiry].copy()
         if selected_contract_token is not None:
             selected_token = str(selected_contract_token).strip()
             candidates = candidates[candidates["token"].astype(str).str.strip().eq(selected_token)]
             if candidates.empty:
-                return "Selected contract does not match the current signal direction or nearest expiry; no entry."
+                return "Selected contract is expired or does not match the current signal direction; no entry."
+        expiry = candidates["expiry_dt"].min()
+        candidates = candidates[candidates["expiry_dt"]==expiry].copy()
         candidates["strike_num"] = pd.to_numeric(candidates["strike"],errors="coerce")/100.0
         spot = float(bar["close"])
         candidates = candidates.dropna(subset=["strike_num"])
