@@ -287,8 +287,8 @@ def _option_quote(token, quote_fetcher, api_key, client_code, jwt):
         raise ValueError("Angel One returned no quote for this option contract.")
     row = rows[0]
     ltp = float(row.get("ltp") or 0)
-    if ltp <= 0:
-        raise ValueError("Option quote has no valid positive LTP.")
+    if not math.isfinite(ltp) or ltp <= 0:
+        raise ValueError("Option quote has no valid finite positive LTP.")
     quote_time = str(row.get("exchFeedTime") or "")
     parsed = pd.to_datetime(quote_time, errors="coerce")
     if pd.isna(parsed):
@@ -414,7 +414,13 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             ltp, quote_time = _option_quote(contract["token"],quote_fetcher,api_key,client_code,jwt)
         except Exception as exc:
             return f"Signal found but option quote failed; trade skipped: {exc}"
-        lot_size = int(float(contract["lotsize"]))
+        lot_size_value = float(contract["lotsize"])
+        tick_size_value = float(contract["tick_size"])
+        if (not math.isfinite(lot_size_value) or lot_size_value <= 0
+                or not lot_size_value.is_integer()
+                or not math.isfinite(tick_size_value) or tick_size_value <= 0):
+            return "Entry blocked: selected contract has invalid lot-size or tick-size specifications."
+        lot_size = int(lot_size_value)
         premium_cost = ltp*lot_size
         summary = _account_summary(con,cfg)
         if summary["open_count"] > 0:
