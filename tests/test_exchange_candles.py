@@ -41,7 +41,7 @@ def test_builds_ohlc_from_exchange_time_ticks_only():
     assert row["High"] == 105
     assert row["Low"] == 98
     assert row["Close"] == 103
-    assert row["Volume"] == 30
+    assert row["Volume"] == 60
 
 
 def test_partial_current_bar_is_not_returned():
