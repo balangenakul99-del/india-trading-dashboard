@@ -41,3 +41,28 @@ def test_legacy_capital_over_limit_cannot_be_armed(tmp_path, monkeypatch):
         )
     with pytest.raises(ValueError, match="₹1,500"):
         auto_fno.set_auto_paper_enabled(True, 65)
+
+
+
+def test_cycle_delegates_strategy_and_keeps_unverified_entry_gates_closed(monkeypatch):
+    captured = {}
+
+    def fake_process(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return "Entry blocked: exchange timestamp is not verified."
+
+    monkeypatch.setattr(auto_fno, "process_option_bar", fake_process)
+    result = auto_fno.run_auto_paper_cycle(
+        "NIFTY", "98765", object(),
+        lambda symbol, period, interval: "candles",
+        lambda tokens, api, client, jwt: [],
+        "api", "client", "jwt", stream_connected=True,
+    )
+    assert result.startswith("Entry blocked")
+    assert captured["args"][0] == "NIFTY"
+    assert captured["args"][1] == "candles"
+    assert captured["args"][2] is not None
+    assert captured["kwargs"]["underlying_timestamp_verified"] is False
+    assert captured["kwargs"]["trading_session_verified"] is False
+    assert captured["kwargs"]["selected_contract_token"] == "98765"
