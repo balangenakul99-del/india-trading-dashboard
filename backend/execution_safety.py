@@ -136,8 +136,8 @@ class ExecutionLedger:
         if any(not isinstance(v, str) or not v.strip() for v in values):
             raise ValueError("Idempotency key, instrument and order type are required.")
         mode, side = str(mode).upper(), str(side).upper()
-        if mode not in {"PAPER", "LIVE"} or side not in {"BUY", "SELL"}:
-            raise ValueError("Invalid mode or side.")
+        if mode != "PAPER" or side not in {"BUY", "SELL"}:
+            raise ValueError("Only paper intents are permitted; live order intent is disabled.")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("Quantity must be a positive integer.")
         if limit_price is not None and (isinstance(limit_price, bool) or not isinstance(limit_price, (int, float)) or limit_price <= 0):
@@ -264,7 +264,7 @@ class ExclusiveWorkerLock:
             if os.name == "nt":
                 import msvcrt
                 handle.seek(0)
-                if handle.tell() == 0:
+                if os.fstat(handle.fileno()).st_size == 0:
                     handle.write(b"0")
                     handle.flush()
                 handle.seek(0)
