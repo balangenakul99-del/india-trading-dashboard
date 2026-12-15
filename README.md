@@ -24,18 +24,19 @@ streamlit run app.py
 
 Streamlit Community Cloud is free but not always-on: apps can hibernate after 12 hours without traffic. A visitor can wake the app. The app also cannot run its page refresh loops while nobody has it open. See the [official app-management and hibernation documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app).
 
-## Workspaces
+## Interface
 
-- **Dashboard** — NIFTY 50, BANK NIFTY and SENSEX snapshots, watchlist chart, session clock and optional MegaBull index LTP snapshots.
-- **Market Scanner** — opening-range breakout scan for up to 25 user-entered NSE symbols; auto-refreshes while open.
-- **F&O Desk** — futures calculator, manual option-chain editor, approximate Black–Scholes Greeks, multi-leg expiry payoff builder, session paper book, optional Angel One read-only market data and Angel One quote-backed paper engine.
-- **Entry & Exit** — opening-range levels, illustrative stop/target and automatic refresh.
-- **Time Machine** — historical 5-minute opening-range replay and bootstrap resampling of observed trades. This is historical research, not a live forecast.
-- **AI Scenario Lab** — 1,000 historical-return scenario paths, multi-timeframe technical analysis, indicator-led reference path, MegaBull snapshot research, and an experimental Angel One stream-backed F&O panel that requires fresh exchange-timestamped index and subscribed NFO option ticks.
-- **Risk Manager** — cash-share position sizing by capital and risk budget; default example capital is ₹1,500.
-- **Paper Trader** — manual paper entries, automatic mark-to-market, simulated close when an observed Yahoo candle close crosses stop/target, and CSV export.
-- **Alerts** — price-threshold monitor that checks every 15 seconds while the workspace is open.
-- **Market Research** — index/sector proxies, intraday trend and momentum, RSS headlines, market-reaction context and conditional scenarios.
+The app now opens directly into one compact **Automatic F&O** workspace. The old Dashboard, Scanner, Scenario Lab, calculators and research pages remain in the repository as legacy/reference code but are not exposed in the main interface.
+
+The visible workspace contains:
+- Angel One read-only market-data login.
+- Searchable NIFTY and BANKNIFTY index-option contracts from the current broker instrument master.
+- One selected contract, with its expiry, strike and broker lot size.
+- Market-feed start/stop and exchange-tick freshness display.
+- Automatic paper-mode start/pause.
+- Paper balance, realised P&L, daily P&L, open position and trade history.
+
+Strategy calculations, option selection, risk checks, paper ledger and account summaries live in `backend/auto_fno.py`. `fno_auto.py` is the thin presentation layer. The backend owns the ₹1,500 capital ceiling, 90% deployment cap, one-position limit, one-lot entry, 0.5% per-trade risk default and 2% daily loss stop; these are not editable in the interface.
 
 ## Data sources and freshness
 
@@ -69,28 +70,27 @@ The tester installs dependencies from `requirements-angel-test.txt`, keeps crede
 
 The backend now includes `backend/angel_websocket.py`, a read-only WebSocket 2.0 protocol adapter. It validates subscription requests and parses documented LTP, QUOTE and SNAP_QUOTE binary packets, preserving Angel One's exchange timestamp separately from local receive time. FULL/SNAP_QUOTE data can include OI and best-five market depth.
 
-The adapter is integrated into the Streamlit Angel One page for index and selected NFO option streaming. The AI Scenario Lab also has an experimental Angel One stream-backed analysis panel (`angel_stream_scenario.py`) that consumes the session tick cache through `backend/angel_feed_adapter.py`. It requires a fresh index tick and fresh, individually timestamp-verified option ticks; it uses the Angel One instrument master for lot/tick specifications. This panel is research-only and deliberately passes an unknown open-position count, so the F&O risk engine returns NO TRADE and cannot authorise an entry. The stream is session-scoped, has no automatic reconnect, and is not an unattended worker. Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
+The compact Automatic F&O workspace uses the adapter to subscribe to the selected index and option contract. The stream is session-scoped, has no automatic reconnect, and is not an unattended worker. Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
 
 Angel One SmartAPI forum guidance dated 7 October 2026 states that the broker applies registered static-IP requirements across SmartAPI app types, including data-only access, even though the NSE framework mandates static IP for API order placement. A changing mobile-data IP may therefore prevent even read-only API access. Confirm the current requirement in the account-specific SmartAPI dashboard. The current project is read-only and does not call order, GTT, modify or cancel endpoints.
 
 ### Angel One SmartAPI
 
-The F&O Desk optionally connects to Angel One for read-only market data: login, instrument master, FULL quotes, option Greeks, PCR and OI buildup. It does not call Angel One place-order, modify-order or cancel-order endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
-
-The separate Angel One stream-backed Scenario Lab panel combines fresh Angel One index/option ticks with Yahoo historical candles for research. It does not create paper or live orders. It runs only while the app session and stream are active; it is not an always-on process.
+The app connects to Angel One for read-only login, instrument-master lookup, WebSocket index/option ticks and FULL option quotes used to monitor simulated positions. It does not call place-order, modify-order, cancel-order or GTT endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
 
 ## Paper-trading safety
 
 - The project is **paper-only**. Do not add live broker order endpoints.
-- The Scenario Lab has a manually clicked, one-lot MegaBull virtual LIMIT-order acceptance test. This is not unattended automatic execution; acceptance is not proof of a fill.
-- The order/position monitor is intended to reconcile the exact provider response schema before any automated order management is considered.
-- The personal Scenario Lab budget is configured around ₹1,500 unless changed by the user. MegaBull's virtual account balance is not the user's personal budget.
-- Whole option lots must fit the configured premium allocation. Costs, taxes and slippage may make the real-world amount higher.
+- Automatic mode is simulated paper trading only. No broker order endpoint is called.
+- New automatic entries are currently blocked because Yahoo historical candles are not verified exchange-time signal bars and the app does not independently verify NSE holiday/special-session status.
+- The backend can continue monitoring an existing simulated option position only when a fresh Angel One option quote is available.
+- Whole option lots must fit the ₹1,500 account and configured risk policy. Some index-option contracts may be unaffordable at this capital level; the engine must skip them rather than reduce safety checks.
+- Costs, taxes and slippage may make real-world amounts higher.
 - Simulated probabilities and projected paths are model outputs, not calibrated guarantees or investment advice.
 
 ## Persistence and uptime
 
-Streamlit session state and the local SQLite file used by the Angel One paper engine may be reset when Community Cloud restarts or redeploys the app. Export CSV ledgers regularly. The app's auto-refresh features work only while the relevant workspace is open; they do not run in the background after the browser closes or the app hibernates.
+Streamlit session state and the local SQLite paper ledger (`fno_paper.sqlite3`) may be reset when Community Cloud restarts or redeploys the app. The ledger is stored by `backend/auto_fno.py`; it is durable on a persistent local disk but not guaranteed durable on Streamlit Community Cloud. Export CSV ledgers regularly. The app's auto-refresh features work only while the relevant workspace is open; they do not run in the background after the browser closes or the app hibernates.
 
 ## Limitations
 
