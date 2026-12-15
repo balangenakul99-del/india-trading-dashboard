@@ -486,7 +486,7 @@ def set_auto_paper_enabled(enabled, lot_size):
 
 
 def get_auto_paper_dashboard():
-    """Return display-ready paper account data; keep calculations in backend."""
+    """Return combined account and paper-position data for the minimal interface."""
     cfg = get_config()
     if cfg is None:
         cfg = {
@@ -494,52 +494,46 @@ def get_auto_paper_dashboard():
             "risk_pct": DEFAULT_RISK_PCT, "daily_loss_pct": DEFAULT_DAILY_LOSS_PCT,
             "costs_bps": DEFAULT_COSTS_BPS, "enabled": 0,
         }
-        trades = pd.DataFrame()
         return {
-            "config": cfg,
-            "balance": DEFAULT_CAPITAL,
-            "realised_pnl": 0.0,
-            "daily_pnl": 0.0,
-            "open_positions": 0,
-            "open_trade": None,
-            "trades": trades,
+            "config": cfg, "balance": DEFAULT_CAPITAL, "realised_pnl": 0.0,
+            "daily_pnl": 0.0, "open_positions": 0, "open_trade": None,
+            "open_trade_kind": None, "trades": pd.DataFrame(),
         }
-    trades = get_option_trades()
-    closed = trades[trades["status"].eq("CLOSED")].copy() if not trades.empty else trades
-    opened = trades[trades["status"].eq("OPEN")].copy() if not trades.empty else trades
-    realised = float(pd.to_numeric(closed.get("net_pnl", pd.Series(dtype=float)), errors="coerce").fillna(0).sum())
-    today = datetime.now(IST).date().isoformat()
-    if not closed.empty and "exit_time" in closed:
-        daily = closed[closed["exit_time"].astype(str).str.startswith(today)]
-        daily_pnl = float(pd.to_numeric(daily["net_pnl"], errors="coerce").fillna(0).sum())
+    with _db() as con:
+        summary = _account_summary(con, cfg)
+        option_open = con.execute(
+            "SELECT * FROM option_trades WHERE status='OPEN' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        futures_open = con.execute(
+            "SELECT * FROM trades WHERE status='OPEN' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        today = datetime.now(IST).date().isoformat()
+        daily_row = con.execute("""
+            SELECT COALESCE(SUM(net_pnl),0) AS pnl FROM (
+                SELECT net_pnl, status, exit_time FROM trades
+                UNION ALL
+                SELECT net_pnl, status, exit_time FROM option_trades
+            ) WHERE status='CLOSED' AND substr(exit_time,1,10)=?
+        """, (today,)).fetchone()
+        option_trades = pd.read_sql_query(
+            "SELECT * FROM option_trades ORDER BY id DESC", con
+        )
+    if option_open is not None:
+        open_trade = dict(option_open)
+        open_trade_kind = "option"
+    elif futures_open is not None:
+        open_trade = dict(futures_open)
+        open_trade_kind = "future"
     else:
-        daily_pnl = 0.0
+        open_trade = None
+        open_trade_kind = None
     return {
         "config": cfg,
-        "balance": float(cfg["capital"]) + realised,
-        "realised_pnl": realised,
-        "daily_pnl": daily_pnl,
-        "open_positions": int(len(opened)),
-        "open_trade": opened.iloc[0].to_dict() if not opened.empty else None,
-        "trades": trades,
+        "balance": summary["balance"],
+        "realised_pnl": summary["realised"],
+        "daily_pnl": float(daily_row["pnl"] or 0),
+        "open_positions": summary["open_count"],
+        "open_trade": open_trade,
+        "open_trade_kind": open_trade_kind,
+        "trades": option_trades,
     }
-
-
-
-def run_auto_paper_cycle(
-    underlying, selected_contract_token, master, candle_loader, quote_fetcher,
-    api_key, client_code, jwt, *, stream_connected=False,
-):
-    """Backend orchestration for one UI refresh; new entries remain fail-closed."""
-    symbol = "^NSEI" if str(underlying).upper() == "NIFTY" else "^NSEBANK"
-    candles = candle_loader(symbol, "5d", "5m")
-    status = process_option_bar(
-        str(underlying).upper(), candles, master, quote_fetcher,
-        api_key, client_code, jwt,
-        underlying_timestamp_verified=False,
-        trading_session_verified=False,
-        selected_contract_token=selected_contract_token,
-    )
-    if not stream_connected:
-        return "Market WebSocket disconnected; new entries are blocked. " + status
-    return status
