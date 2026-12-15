@@ -127,6 +127,7 @@ class ExecutionLedger:
                    SELECT id,state,state,'KILL_SWITCH',?,? FROM order_intents WHERE state NOT IN ('FILLED','CANCELLED','REJECTED')""",
                 (_json({"active": active, "reason": reason}), _utc_now()),
             )
+            con.commit()
 
     def create_intent(self, *, idempotency_key: str, mode: str, instrument: str,
                       side: str, quantity: int, order_type: str,
@@ -168,6 +169,7 @@ class ExecutionLedger:
                                    "quantity": quantity, "order_type": order_type,
                                    "limit_price": limit_price}), now),
             )
+            con.commit()
             row = con.execute("SELECT * FROM order_intents WHERE id=?", (intent_id,)).fetchone()
             return dict(row)
 
@@ -198,6 +200,7 @@ class ExecutionLedger:
                    VALUES(?,?,?,?,?,?)""",
                 (intent_id, old, new_state, event_type, _json(detail or {}), now),
             )
+            con.commit()
 
     def record_broker_observation(self, *, snapshot_type: str, source_timestamp: str,
                                   payload, verified: bool):
