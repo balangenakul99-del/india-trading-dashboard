@@ -96,12 +96,17 @@ def _start_or_extend_stream(manager, api_key, client_code, jwt, feed_token, unde
             api_key=api_key, client_code=client_code, jwt_token=jwt,
             feed_token=feed_token, token_groups=index_group,
         )
-        if not started and not manager.snapshot().get("thread_alive"):
-            return False
-    else:
-        if not manager.subscribe(index_group):
-            return False
-    return manager.subscribe([{"exchangeType": 2, "tokens": [str(token)]}])
+        return bool(started or manager.snapshot().get("thread_alive"))
+    return bool(manager.subscribe(index_group))
+
+
+def _subscribe_selected_contract(manager, underlying, token):
+    snapshot = manager.snapshot()
+    if not snapshot.get("thread_alive") or str(snapshot.get("status", "")).lower() != "connected":
+        return False
+    index_ok = manager.subscribe([{"exchangeType": 1, "tokens": [INDEX_TOKENS[underlying]]}])
+    option_ok = manager.subscribe([{"exchangeType": 2, "tokens": [str(token)]}])
+    return bool(index_ok and option_ok)
 
 
 @st.fragment(run_every="15s")
@@ -200,6 +205,12 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             st.info("Market stream stopped. Automatic paper processing is paused.")
 
     stream = manager.snapshot()
+    if stream.get("thread_alive") and str(stream.get("status", "")).lower() == "connected":
+        try:
+            _subscribe_selected_contract(manager, underlying, token)
+            stream = manager.snapshot()
+        except Exception:
+            pass
     st.caption(f"Market feed: {str(stream.get('status', 'disconnected')).upper()} · session-scoped")
     ticks = stream.get("ticks", [])
     relevant = [
