@@ -523,14 +523,14 @@ def get_auto_paper_dashboard():
 
 
 def run_auto_paper_cycle(
-    underlying, selected_contract_token, candle_loader, quote_fetcher,
+    underlying, selected_contract_token, master, candle_loader, quote_fetcher,
     api_key, client_code, jwt, *, stream_connected=False,
 ):
     """Backend orchestration for one UI refresh; new entries remain fail-closed."""
     symbol = "^NSEI" if str(underlying).upper() == "NIFTY" else "^NSEBANK"
     candles = candle_loader(symbol, "5d", "5m")
     status = process_option_bar(
-        str(underlying).upper(), candles, None, quote_fetcher,
+        str(underlying).upper(), candles, master, quote_fetcher,
         api_key, client_code, jwt,
         underlying_timestamp_verified=False,
         trading_session_verified=False,
