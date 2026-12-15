@@ -95,3 +95,14 @@ def test_dashboard_reconciles_legacy_futures_positions_and_daily_pnl(tmp_path, m
     assert dashboard["daily_pnl"] == 320
     assert dashboard["open_positions"] == 1
     assert dashboard["open_trade_kind"] == "future"
+
+
+
+@pytest.mark.parametrize("bad_ltp", [float("nan"), float("inf"), 0.0, -1.0])
+def test_option_quote_rejects_non_finite_or_non_positive_prices(bad_ltp):
+    with pytest.raises(ValueError, match="finite positive"):
+        auto_fno._option_quote(
+            "123",
+            lambda tokens, api, client, jwt: [{"ltp": bad_ltp}],
+            "api", "client", "jwt",
+        )
