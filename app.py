@@ -23,8 +23,8 @@ st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wi
 apply_theme()
 
 st.title("🇮🇳 India Trading Desk")
-st.caption("NSE research • opening-range setups • risk controls • backtesting • paper trading")
-st.warning("Research and simulation only. No live order placement. Yahoo Finance data may be delayed, incomplete or rate-limited.")
+st.caption("Automatic F&O • searchable index options • backend-managed paper trading")
+st.warning("PAPER MODE ONLY · No real-money orders. New entries remain blocked until verified exchange-time signal data and session controls pass.")
 
 INDEXES = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -1467,21 +1467,11 @@ def page_ai_scenario_lab():
                       research_market_read, angel_instrument_master, angel_full_quotes)
 
 
-PAGES = {
-    "Dashboard": page_dashboard,
-    "Market Scanner": page_scanner,
-    "F&O Desk": page_fno,
-    "Entry & Exit": page_entry_exit,
-    "Time Machine": page_time_machine,
-    "AI Scenario Lab": page_ai_scenario_lab,
-    "Risk Manager": page_risk,
-    "Paper Trader": page_paper,
-    "Alerts": page_alerts,
-    "Market Research": page_research,
-}
-with st.sidebar:
-    st.title("Trading Desk")
-    selected = st.radio("Workspace", list(PAGES.keys()))
-    st.divider()
-    st.caption("NSE • India • IST")
-PAGES[selected]()
+
+page_auto_fno(
+    load_data,
+    angel_instrument_master,
+    angel_full_quotes,
+    angel_login,
+    AngelOneStreamManager,
+)
