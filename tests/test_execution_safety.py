@@ -1,0 +1,101 @@
+from datetime import datetime, timezone
+import pytest
+
+from backend.execution_safety import ExecutionLedger, ExclusiveWorkerLock
+
+
+def test_kill_switch_defaults_on_and_persists(tmp_path):
+    path = tmp_path / "ledger.sqlite3"
+    ledger = ExecutionLedger(path)
+    assert ledger.kill_switch_active()
+    with pytest.raises(RuntimeError):
+        ledger.create_intent(idempotency_key="a", mode="PAPER", instrument="NIFTY",
+                             side="BUY", quantity=1, order_type="LIMIT", limit_price=10)
+    ledger.set_kill_switch(False, reason="test setup")
+    assert not ExecutionLedger(path).kill_switch_active()
+    ledger.set_kill_switch(True, reason="emergency")
+    assert ExecutionLedger(path).kill_switch_active()
+
+
+def test_intent_is_idempotent_and_audited(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="paper test")
+    first = ledger.create_intent(idempotency_key="same-key", mode="PAPER",
+                                 instrument="NIFTY", side="BUY", quantity=1,
+                                 order_type="LIMIT", limit_price=100.0)
+    again = ledger.create_intent(idempotency_key="same-key", mode="PAPER",
+                                 instrument="NIFTY", side="BUY", quantity=1,
+                                 order_type="LIMIT", limit_price=100.0)
+    assert first["id"] == again["id"]
+    assert len(ledger.events(first["id"])) == 1
+
+
+def test_uncertain_submit_blocks_second_intent_and_survives_restart(tmp_path):
+    path = tmp_path / "ledger.sqlite3"
+    ledger = ExecutionLedger(path)
+    ledger.set_kill_switch(False, reason="test")
+    intent = ledger.create_intent(idempotency_key="one", mode="PAPER",
+                                  instrument="NIFTY", side="BUY", quantity=1,
+                                  order_type="LIMIT", limit_price=100.0)
+    ledger.transition(intent["id"], "SUBMITTING", event_type="SUBMIT_STARTED")
+    ledger.transition(intent["id"], "UNKNOWN", event_type="SUBMIT_RESULT_UNCERTAIN",
+                      last_error="timeout")
+    restarted = ExecutionLedger(path)
+    assert restarted.unresolved_orders()[0]["state"] == "UNKNOWN"
+    with pytest.raises(RuntimeError, match="unresolved"):
+        restarted.create_intent(idempotency_key="two", mode="PAPER",
+                                 instrument="NIFTY", side="BUY", quantity=1,
+                                 order_type="LIMIT", limit_price=101.0)
+
+
+def test_illegal_transition_and_duplicate_broker_order_id_rejected(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test")
+    one = ledger.create_intent(idempotency_key="one", mode="PAPER",
+                               instrument="NIFTY", side="BUY", quantity=1,
+                               order_type="LIMIT", limit_price=100.0)
+    with pytest.raises(ValueError, match="Illegal"):
+        ledger.transition(one["id"], "FILLED", event_type="bad")
+    ledger.transition(one["id"], "SUBMITTING", event_type="start")
+    ledger.transition(one["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="B-1")
+    ledger.transition(one["id"], "FILLED", event_type="fill")
+    two = ledger.create_intent(idempotency_key="two", mode="PAPER",
+                               instrument="NIFTY", side="BUY", quantity=1,
+                               order_type="LIMIT", limit_price=100.0)
+    ledger.transition(two["id"], "SUBMITTING", event_type="start")
+    with pytest.raises(Exception):
+        ledger.transition(two["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="B-1")
+
+
+def test_only_verified_timezone_aware_broker_observations_are_returned(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.record_broker_observation(snapshot_type="positions",
+        source_timestamp="2026-12-15T09:30:00+05:30",
+        payload={"netqty": "0"}, verified=False)
+    assert ledger.latest_verified_observation("positions") is None
+    ledger.record_broker_observation(snapshot_type="positions",
+        source_timestamp="2026-12-15T09:31:00+05:30",
+        payload={"netqty": "0"}, verified=True)
+    assert ledger.latest_verified_observation("positions")["payload"] == {"netqty": "0"}
+
+
+def test_worker_lock_is_exclusive_and_released(tmp_path):
+    lock_path = tmp_path / "worker.lock"
+    first = ExclusiveWorkerLock(lock_path)
+    second = ExclusiveWorkerLock(lock_path)
+    assert first.acquire()
+    assert not second.acquire()
+    first.release()
+    assert second.acquire()
+    second.release()
+
+
+def test_intent_validation_rejects_bad_inputs(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test")
+    with pytest.raises(ValueError):
+        ledger.create_intent(idempotency_key="x", mode="LIVE", instrument="NIFTY",
+                             side="BUY", quantity=0, order_type="MARKET")
+    with pytest.raises(ValueError):
+        ledger.record_broker_observation(snapshot_type="orders",
+            source_timestamp="2026-12-15T09:30:00", payload=[], verified=True)
