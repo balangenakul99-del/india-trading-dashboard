@@ -236,14 +236,14 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     cfg = get_config()
     enabled = bool((cfg or {}).get("enabled", 0))
     if enabled:
-        if st.button("PAUSE AUTOMATIC PAPER MODE", type="primary", use_container_width=True):
+        if st.button("PAUSE NEW ENTRIES", type="primary", use_container_width=True):
             try:
                 set_auto_paper_enabled(False, lot_size)
                 st.rerun()
             except Exception as exc:
                 st.error(str(exc))
     else:
-        if st.button("ARM AUTOMATIC PAPER MODE", type="primary", use_container_width=True):
+        if st.button("ARM NEW PAPER ENTRIES", type="primary", use_container_width=True):
             try:
                 set_auto_paper_enabled(True, lot_size)
                 st.rerun()
@@ -251,6 +251,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                 st.error(str(exc))
 
     st.caption("Backend risk policy: ₹1,500 maximum capital · 90% deployment cap · one open position · one lot · 0.5% risk/trade · 2% daily loss stop. These limits are not editable in the interface.")
+    st.caption("Pausing prevents new entries; any existing simulated position continues to be checked for stop, target, reversal and end-of-day exits while the app and broker session remain available.")
 
     engine_status = "Automatic paper engine is paused."
     cfg = get_config()
