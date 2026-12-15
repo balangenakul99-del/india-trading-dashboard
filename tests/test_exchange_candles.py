@@ -24,14 +24,19 @@ def tick(second, price, sequence, *, volume=1000, token="99926000"):
 def test_builds_ohlc_from_exchange_time_ticks_only():
     agg = ExchangeCandleAggregator()
     now = datetime(2026, 12, 15, 10, 5, 1, tzinfo=IST)
-    items = [tick(1, 100, 1, volume=1000), tick(20, 105, 2, volume=1010),
+    baseline = tick(59, 99, 0, volume=970)
+    baseline["exchange_timestamp"] = "2026-12-15T09:59:59+05:30"
+    baseline["exchange_timestamp_epoch_ms"] = int(
+        datetime(2026, 12, 15, 9, 59, 59, tzinfo=IST).timestamp() * 1000
+    )
+    items = [baseline, tick(1, 100, 1, volume=1000), tick(20, 105, 2, volume=1010),
              tick(50, 98, 3, volume=1025), tick(59, 103, 4, volume=1030)]
     for item in items:
         stamp = datetime.fromisoformat(item["exchange_timestamp"])
         assert agg.add_tick(item, now=stamp.replace(microsecond=0) + __import__("datetime").timedelta(seconds=1))
     bars = agg.completed_bars(1, "99926000", now=now)
-    assert len(bars) == 1
-    row = bars.iloc[0]
+    assert len(bars) == 2
+    row = bars.iloc[1]
     assert row["Open"] == 100
     assert row["High"] == 105
     assert row["Low"] == 98
