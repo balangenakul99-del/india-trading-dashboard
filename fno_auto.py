@@ -1,5 +1,6 @@
 """Minimal Streamlit surface for the backend-owned automatic F&O paper engine."""
 from datetime import datetime
+import platform
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -81,9 +82,16 @@ def _connect_broker(angel_login):
         api_key = st.text_input("SmartAPI API key", type="password")
         client_code = st.text_input("Client code")
         mpin = st.text_input("MPIN", type="password")
-        totp_secret = st.text_input("Authenticator setup key (Base32)", type="password", help="Required for automatic reconnection. This is not the rotating 6-digit code.")
-        totp_code = st.text_input("Current 6-digit TOTP (one-time login)", max_chars=6, type="password")
-        remember = st.checkbox("Remember securely on this Windows PC", value=False)
+        is_windows = platform.system() == "Windows"
+        if is_windows:
+            totp_secret = st.text_input("Authenticator setup key (Base32)", type="password", help="Required for automatic reconnection through Windows Credential Manager. This is not the rotating 6-digit code.")
+            totp_code = st.text_input("Current 6-digit TOTP (one-time login)", max_chars=6, type="password")
+            remember = st.checkbox("Remember securely on this Windows PC", value=False)
+        else:
+            totp_secret = ""
+            totp_code = st.text_input("Current 6-digit TOTP", max_chars=6, type="password")
+            remember = False
+            st.caption("This app host cannot access your PC credential vault. For Streamlit Cloud, configure the four ANGEL_* values in App Settings > Secrets to reconnect automatically.")
         submitted = st.form_submit_button("Connect read-only feed", use_container_width=True)
     if submitted:
         if not all((api_key.strip(), client_code.strip(), mpin.strip())):
