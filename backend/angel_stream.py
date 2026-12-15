@@ -6,6 +6,7 @@ It deliberately exposes no broker order methods and persists no credentials/tick
 from __future__ import annotations
 
 import threading
+from collections import defaultdict, deque
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -39,6 +40,7 @@ class AngelOneStreamManager:
         self._client = None
         self._thread = None
         self._ticks = {}
+        self._tick_history = defaultdict(lambda: deque(maxlen=30000))
         self._subscriptions = set()
         self._status = "disconnected"
         self._status_detail = "Not connected."
@@ -49,6 +51,7 @@ class AngelOneStreamManager:
             if self._thread is not None and self._thread.is_alive():
                 return False
             self._ticks = {}
+            self._tick_history.clear()
             self._subscriptions = {
                 (int(group["exchangeType"]), str(token))
                 for group in token_groups for token in group.get("tokens", [])
@@ -61,7 +64,9 @@ class AngelOneStreamManager:
                 key = (int(tick["exchange_type"]), str(tick["instrument_token"]))
                 with self._lock:
                     if key in self._subscriptions:
-                        self._ticks[key] = dict(tick)
+                        safe_tick = dict(tick)
+                        self._ticks[key] = safe_tick
+                        self._tick_history[key].append(safe_tick)
 
             def on_status(status, detail=None):
                 # Do not forward raw exception details or authentication material to UI.
@@ -147,6 +152,12 @@ class AngelOneStreamManager:
             self._status_detail = "Disconnected by user."
             self._client = None
             self._thread = None
+
+    def tick_history(self, exchange_type, token):
+        """Return a bounded copy of exchange-time ticks for one subscribed instrument."""
+        key = (int(exchange_type), str(token))
+        with self._lock:
+            return [dict(tick) for tick in self._tick_history.get(key, ())]
 
     def snapshot(self):
         with self._lock:
