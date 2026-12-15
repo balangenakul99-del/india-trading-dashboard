@@ -8,7 +8,7 @@ import streamlit as st
 from backend.auto_fno import (
     get_auto_paper_dashboard,
     get_config,
-    process_option_bar,
+    run_auto_paper_cycle,
     set_auto_paper_enabled,
 )
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
@@ -251,19 +251,13 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     engine_status = "Automatic paper engine is paused."
     cfg = get_config()
     if cfg:
-        symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
-        candles = load_data(symbol, "5d", "5m")
         try:
-            engine_status = process_option_bar(
-                underlying, candles, master, quote_fetcher,
+            engine_status = run_auto_paper_cycle(
+                underlying, token, master, load_data, quote_fetcher,
                 st.session_state["angel_api"], st.session_state["angel_client"],
                 st.session_state["angel_jwt"],
-                underlying_timestamp_verified=False,
-                trading_session_verified=False,
-                selected_contract_token=token,
+                stream_connected=bool(stream.get("thread_alive")),
             )
-            if not stream.get("thread_alive"):
-                engine_status = "WebSocket disconnected. New entries are blocked; " + engine_status
         except Exception as exc:
             engine_status = f"BLOCKED safely: {type(exc).__name__}."
     if "blocked" in engine_status.lower() or "paused" in engine_status.lower() or "waiting" in engine_status.lower():
