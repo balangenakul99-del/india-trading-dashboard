@@ -448,3 +448,73 @@ def get_option_trades():
     with _db() as con:
         return pd.read_sql_query("SELECT * FROM option_trades ORDER BY id DESC",con)
 
+
+
+
+DEFAULT_CAPITAL = 1500.0
+DEFAULT_RISK_PCT = 0.5
+DEFAULT_DAILY_LOSS_PCT = 2.0
+DEFAULT_COSTS_BPS = 5.0
+
+
+def set_auto_paper_enabled(enabled, lot_size):
+    """Persist the paper-only switch with centrally enforced account defaults."""
+    current = get_config() or {
+        "capital": DEFAULT_CAPITAL,
+        "risk_pct": DEFAULT_RISK_PCT,
+        "daily_loss_pct": DEFAULT_DAILY_LOSS_PCT,
+        "costs_bps": DEFAULT_COSTS_BPS,
+    }
+    capital = float(current.get("capital", DEFAULT_CAPITAL))
+    if capital > 1500:
+        raise ValueError("Legacy account exceeds the ₹1,500 paper capital cap.")
+    save_config(
+        capital=capital,
+        lot_size=int(lot_size),
+        margin=0.0,
+        risk_pct=float(current.get("risk_pct", DEFAULT_RISK_PCT)),
+        daily_loss_pct=float(current.get("daily_loss_pct", DEFAULT_DAILY_LOSS_PCT)),
+        costs_bps=float(current.get("costs_bps", DEFAULT_COSTS_BPS)),
+        enabled=bool(enabled),
+    )
+    return get_config()
+
+
+def get_auto_paper_dashboard():
+    """Return display-ready paper account data; keep calculations in backend."""
+    cfg = get_config()
+    if cfg is None:
+        cfg = {
+            "capital": DEFAULT_CAPITAL, "lot_size": 0, "margin_per_lot": 0.0,
+            "risk_pct": DEFAULT_RISK_PCT, "daily_loss_pct": DEFAULT_DAILY_LOSS_PCT,
+            "costs_bps": DEFAULT_COSTS_BPS, "enabled": 0,
+        }
+        trades = pd.DataFrame()
+        return {
+            "config": cfg,
+            "balance": DEFAULT_CAPITAL,
+            "realised_pnl": 0.0,
+            "daily_pnl": 0.0,
+            "open_positions": 0,
+            "open_trade": None,
+            "trades": trades,
+        }
+    trades = get_option_trades()
+    closed = trades[trades["status"].eq("CLOSED")].copy() if not trades.empty else trades
+    opened = trades[trades["status"].eq("OPEN")].copy() if not trades.empty else trades
+    realised = float(pd.to_numeric(closed.get("net_pnl", pd.Series(dtype=float)), errors="coerce").fillna(0).sum())
+    today = datetime.now(IST).date().isoformat()
+    if not closed.empty and "exit_time" in closed:
+        daily = closed[closed["exit_time"].astype(str).str.startswith(today)]
+        daily_pnl = float(pd.to_numeric(daily["net_pnl"], errors="coerce").fillna(0).sum())
+    else:
+        daily_pnl = 0.0
+    return {
+        "config": cfg,
+        "balance": float(cfg["capital"]) + realised,
+        "realised_pnl": realised,
+        "daily_pnl": daily_pnl,
+        "open_positions": int(len(opened)),
+        "open_trade": opened.iloc[0].to_dict() if not opened.empty else None,
+        "trades": trades,
+    }
