@@ -420,6 +420,10 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
         if summary["open_count"] > 0:
             return "Entry blocked: an existing paper position is already open."
         risk_budget = summary["balance"]*float(cfg["risk_pct"])/100.0
+        stop = ltp*(1-stop_pct/100.0)
+        target = ltp*(1+target_pct/100.0)
+        planned_stop_loss = (ltp-stop)*lot_size
+        deployment_limit = min(summary["balance"], float(cfg["capital"])) * 0.90
         day = now.date().isoformat()
         day_pnl = con.execute("""
             SELECT COALESCE(SUM(net_pnl),0) AS p FROM (
@@ -429,12 +433,12 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             ) WHERE status='CLOSED' AND substr(exit_time,1,10)=?
         """,(day,)).fetchone()["p"]
         loss_limit = float(cfg["capital"])*float(cfg["daily_loss_pct"])/100.0
-        if premium_cost > risk_budget or premium_cost > summary["balance"]:
-            return f"Signal skipped: one lot premium ₹{premium_cost:,.2f} exceeds risk budget ₹{risk_budget:,.2f}."
+        if premium_cost > deployment_limit:
+            return f"Signal skipped: one-lot premium ₹{premium_cost:,.2f} exceeds the 90% deployment limit ₹{deployment_limit:,.2f}."
+        if planned_stop_loss > risk_budget:
+            return f"Signal skipped: estimated stop loss ₹{planned_stop_loss:,.2f} exceeds per-trade risk budget ₹{risk_budget:,.2f}."
         if float(day_pnl or 0) <= -loss_limit:
             return "Signal skipped: daily paper loss limit reached."
-        stop = ltp*(1-stop_pct/100.0)
-        target = ltp*(1+target_pct/100.0)
         con.execute("""INSERT INTO option_trades
             (underlying,option_symbol,token,expiry,strike,option_type,lots,lot_size,
              entry,stop,target,status,entry_time,entry_bar,ema_spread,atr_pct,rsi,quote_time)
