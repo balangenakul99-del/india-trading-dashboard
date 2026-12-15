@@ -202,15 +202,16 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             else:
                 _clear_angel_session()
                 st.rerun()
-        if st.button("Forget linked credentials", use_container_width=True, key="auto_fno_forget"):
-            try:
-                delete_saved_credentials(st.session_state.get("angel_client", ""))
-                _clear_angel_session()
-                st.session_state.pop("angel_auto_login_attempted", None)
-                st.success("Saved credentials removed from this PC.")
-                st.rerun()
-            except CredentialStoreUnavailable as exc:
-                st.warning(str(exc))
+        if platform.system() == "Windows" and _cloud_credentials() is None:
+            if st.button("Forget linked credentials", use_container_width=True, key="auto_fno_forget"):
+                try:
+                    delete_saved_credentials(st.session_state.get("angel_client", ""))
+                    _clear_angel_session()
+                    st.session_state.pop("angel_auto_login_attempted", None)
+                    st.success("Saved credentials removed from this PC.")
+                    st.rerun()
+                except CredentialStoreUnavailable as exc:
+                    st.warning(str(exc))
 
     try:
         master = _load_option_master(master_loader)
