@@ -312,7 +312,7 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
     cfg = get_config()
     if not cfg:
         return "Set up the paper account first."
-    current = now or pd.Timestamp.now(tz=IST)
+    current = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz=IST)
     if current.tzinfo is None:
         current = current.tz_localize(IST)
     else:
