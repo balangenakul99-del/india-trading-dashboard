@@ -147,7 +147,13 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         st.info("No matching unexpired index-option contracts. Try NIFTY or BANKNIFTY.")
         return
 
-    underlying = str(matches.iloc[0]["name"]).upper()
+    available_underlyings = sorted(matches["name"].dropna().astype(str).str.upper().unique().tolist())
+    underlying = st.selectbox(
+        "Underlying",
+        available_underlyings,
+        index=available_underlyings.index("NIFTY") if "NIFTY" in available_underlyings else 0,
+        key="auto_fno_underlying",
+    )
     nearest_expiry = matches[matches["name"].astype(str).str.upper().eq(underlying)]["expiry_dt"].min()
     matches = matches[
         matches["name"].astype(str).str.upper().eq(underlying)
@@ -233,23 +239,22 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
 
     engine_status = "Automatic paper engine is paused."
     cfg = get_config()
-    if cfg and cfg.get("enabled"):
-        if not stream.get("thread_alive"):
-            engine_status = "BLOCKED: market WebSocket is not connected."
-        else:
-            symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
-            candles = load_data(symbol, "5d", "5m")
-            try:
-                engine_status = process_option_bar(
-                    underlying, candles, master, quote_fetcher,
-                    st.session_state["angel_api"], st.session_state["angel_client"],
-                    st.session_state["angel_jwt"],
-                    underlying_timestamp_verified=False,
-                    trading_session_verified=False,
-                    selected_contract_token=token,
-                )
-            except Exception as exc:
-                engine_status = f"BLOCKED safely: {type(exc).__name__}."
+    if cfg:
+        symbol = "^NSEI" if underlying == "NIFTY" else "^NSEBANK"
+        candles = load_data(symbol, "5d", "5m")
+        try:
+            engine_status = process_option_bar(
+                underlying, candles, master, quote_fetcher,
+                st.session_state["angel_api"], st.session_state["angel_client"],
+                st.session_state["angel_jwt"],
+                underlying_timestamp_verified=False,
+                trading_session_verified=False,
+                selected_contract_token=token,
+            )
+            if not stream.get("thread_alive"):
+                engine_status = "WebSocket disconnected. New entries are blocked; " + engine_status
+        except Exception as exc:
+            engine_status = f"BLOCKED safely: {type(exc).__name__}."
     if "blocked" in engine_status.lower() or "paused" in engine_status.lower() or "waiting" in engine_status.lower():
         st.warning(engine_status)
     else:
