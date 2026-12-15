@@ -279,10 +279,13 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     if dashboard["open_trade"]:
         trade = dashboard["open_trade"]
         st.markdown("**Open paper position**")
+        if dashboard.get("open_trade_kind") == "option":
+            label = f"{trade['option_symbol']} · BUY {trade['lots']} lot"
+        else:
+            label = f"{trade['symbol']} · {trade['side']} {trade['lots']} futures lot(s)"
         st.write(
-            f"{trade['option_symbol']} · BUY {trade['lots']} lot · "
-            f"Entry ₹{float(trade['entry']):,.2f} · Stop ₹{float(trade['stop']):,.2f} · "
-            f"Target ₹{float(trade['target']):,.2f}"
+            f"{label} · Entry ₹{float(trade['entry']):,.2f} · "
+            f"Stop ₹{float(trade['stop']):,.2f} · Target ₹{float(trade['target']):,.2f}"
         )
     trades = dashboard["trades"]
     if not trades.empty:
