@@ -17,7 +17,7 @@ from urllib3.util import Timeout
 
 
 ANGEL_V2_ORIGIN = "https://apiconnect-v2.angelone.in"
-ZERO_IP_PROXY = "http://zeroip.snipy.in:8443"
+ZERO_IP_PROXY = "https://zeroip.snipy.in:8443"
 ALLOWED_ORDER_PATHS = frozenset({
     "/rest/secure/angelbroking/order/v1/placeOrder",
     "/rest/secure/angelbroking/order/v1/modifyOrder",
@@ -43,8 +43,8 @@ class ZeroIPConfig:
         if parsed.version != 6:
             raise ValueError("ZEROIP_IPV6 must be an IPv6 address.")
         proxy = urlsplit(self.proxy_url)
-        if proxy.scheme != "http" or not proxy.hostname or not proxy.port:
-            raise ValueError("Zero IP proxy must be an http:// host:port CONNECT proxy.")
+        if proxy.scheme != "https" or not proxy.hostname or not proxy.port:
+            raise ValueError("Zero IP proxy must be an https:// host:port CONNECT proxy.")
         if proxy.username or proxy.password or proxy.query or proxy.fragment:
             raise ValueError("Do not embed credentials or extra parameters in the proxy URL.")
         if self.connect_timeout <= 0 or self.read_timeout <= 0:
@@ -83,8 +83,8 @@ class ZeroIPOrderTransport:
 
     def __init__(self, config: ZeroIPConfig, *, proxy_manager=None):
         self.config = config
-        # urllib3 ProxyManager's proxy_headers are emitted to the proxy during
-        # HTTPS CONNECT; they are not included in the tunneled origin request.
+        # Snipy documents an HTTPS proxy endpoint. urllib3 establishes TLS
+        # to the proxy first, then issues CONNECT; proxy headers stay on that hop.
         self._proxy_headers = {
             "Proxy-Authorization": f"Bearer {config.bearer_token}",
             "X-Snipy-Proxy-IPv6": config.ipv6_address,
