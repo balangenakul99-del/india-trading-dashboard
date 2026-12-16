@@ -9,8 +9,8 @@ LIVE_ORDER_ROUTING_ENABLED = False
 
 LIVE_BLOCKERS = (
     "This repository has no broker place/modify/cancel order adapter; the current Angel One connection is read-only.",
-    "Angel One requires API order requests to originate from the registered static IP for static-IP-based API keys (effective 1 April 2026); the current Streamlit Cloud deployment has no verified registered egress IP.",
-    "The account's registered static IP and the actual execution host have not been verified. A changing mobile-data IP is not a substitute.",
+    "The Zero IP order-only HTTPS proxy is not integrated yet; its selected IPv6 must exactly match the IPv6 registered on the Angel One SmartAPI app and be verified against the v2 host before any live order.",
+    "The registered Angel One IPv6 and Zero IP egress identity have not yet been independently verified end-to-end.",
     "Exchange-timestamp-verified completed signal candles are not yet the strategy input; current strategy context still uses Yahoo historical candles.",
     "A derivatives-specific NSE trading-session, holiday and special-session calendar is not integrated or verified at runtime.",
     "Broker positions, RMS/margin data, order book and trade book are not reconciled before each decision.",
