@@ -195,9 +195,19 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                 zeroip_config = ZeroIPConfig.from_streamlit_secrets(st.secrets)
                 zeroip_transport = ZeroIPOrderTransport(zeroip_config)
                 with st.spinner("Testing Zero IP tunnel and IPv6 egress…"):
-                    angel_response = zeroip_transport.probe()
-                    egress = zeroip_transport.verify_egress_ipv6()
-                st.write(f"Angel One v2 HTTPS response: HTTP {int(angel_response.status)}")
+                    try:
+                        angel_response = zeroip_transport.probe()
+                    except Exception as exc:
+                        detail = str(exc).replace(zeroip_config.bearer_token, "[redacted]").replace(zeroip_config.ipv6_address, "[redacted]")
+                        st.error(f"Angel One v2 proxy CONNECT/TLS test failed: {type(exc).__name__}: {detail[:240]}")
+                        st.stop()
+                    st.write(f"Angel One v2 HTTPS response: HTTP {int(angel_response.status)}")
+                    try:
+                        egress = zeroip_transport.verify_egress_ipv6()
+                    except Exception as exc:
+                        detail = str(exc).replace(zeroip_config.bearer_token, "[redacted]").replace(zeroip_config.ipv6_address, "[redacted]")
+                        st.error(f"IPv6 egress verification failed: {type(exc).__name__}: {detail[:240]}")
+                        st.stop()
                 if egress["matches_configured"]:
                     st.success("Zero IP egress IPv6 matches the IPv6 configured in Streamlit secrets.")
                 else:
