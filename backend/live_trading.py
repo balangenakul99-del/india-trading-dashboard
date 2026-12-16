@@ -9,7 +9,7 @@ LIVE_ORDER_ROUTING_ENABLED = False
 
 LIVE_BLOCKERS = (
     "This repository has no broker place/modify/cancel order adapter; the current Angel One connection is read-only.",
-    "The Zero IP order-only HTTPS proxy is not integrated yet; its selected IPv6 must exactly match the IPv6 registered on the Angel One SmartAPI app and be verified against the v2 host before any live order.",
+    "The Zero IP HTTPS CONNECT transport scaffold is present, but a real proxy CONNECT/TLS probe and egress-IPv6 identity check have not yet been completed; its selected IPv6 must exactly match the address registered on this SmartAPI app.",
     "The registered Angel One IPv6 and Zero IP egress identity have not yet been independently verified end-to-end.",
     "Exchange-timestamp-verified completed signal candles are not yet the strategy input; current strategy context still uses Yahoo historical candles.",
     "A derivatives-specific NSE trading-session, holiday and special-session calendar is not integrated or verified at runtime.",
