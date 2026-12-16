@@ -10,6 +10,7 @@ from backend.angel_credentials import (
     load_saved_credentials, save_credentials, totp_now,
 )
 from backend.live_trading import live_trading_status
+from backend.zeroip_proxy import ZeroIPConfig, ZeroIPOrderTransport
 
 from backend.auto_fno import (
     get_auto_paper_dashboard,
@@ -187,6 +188,23 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         for reason in live_status["blockers"]:
             st.write("• " + reason)
         st.caption("No broker order will be sent by this build.")
+        st.markdown("**Snipy Zero IP diagnostics**")
+        st.caption("Checks proxy CONNECT/TLS, Angel One v2 host reachability, and the IPv6 seen by an external IP-echo endpoint. No trading endpoint is called.")
+        if st.button("Test Zero IP connection", key="zeroip_diagnostic"):
+            try:
+                zeroip_config = ZeroIPConfig.from_streamlit_secrets(st.secrets)
+                zeroip_transport = ZeroIPOrderTransport(zeroip_config)
+                with st.spinner("Testing Zero IP tunnel and IPv6 egress…"):
+                    angel_response = zeroip_transport.probe()
+                    egress = zeroip_transport.verify_egress_ipv6()
+                st.write(f"Angel One v2 HTTPS response: HTTP {int(angel_response.status)}")
+                if egress["matches_configured"]:
+                    st.success("Zero IP egress IPv6 matches the IPv6 configured in Streamlit secrets.")
+                else:
+                    st.error("Zero IP egress IPv6 DOES NOT match the IPv6 configured in Streamlit secrets. Keep live trading disabled.")
+                st.caption("The returned IP is checked internally and is not displayed. An HTTP response from Angel One confirms host reachability, not broker authentication.")
+            except Exception as exc:
+                st.error(f"Zero IP diagnostic failed: {type(exc).__name__}. Check Streamlit secrets and Snipy proxy settings. No order was sent.")
 
     if not _connect_broker(angel_login):
         return
