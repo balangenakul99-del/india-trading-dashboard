@@ -57,6 +57,32 @@ def test_probe_is_head_only_and_does_not_call_an_order_endpoint():
 
 
 @pytest.mark.parametrize("path", sorted(ALLOWED_ORDER_PATHS))
+def test_egress_ipv6_check_uses_diagnostic_get_and_compares_address():
+    class EchoResponse:
+        status = 200
+        data = b"2001:db8::1234"
+
+    class EchoPool:
+        def __init__(self):
+            self.calls = []
+
+        def request(self, *args, **kwargs):
+            self.calls.append((args, kwargs))
+            return EchoResponse()
+
+    pool = EchoPool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    result = transport.verify_egress_ipv6()
+    assert result == {
+        "observed_ipv6": "2001:db8::1234",
+        "matches_configured": True,
+    }
+    args, kwargs = pool.calls[0]
+    assert args[:2] == ("GET", "https://api64.ipify.org")
+    assert kwargs["retries"] is False
+    assert kwargs["redirect"] is False
+
+
 def test_order_post_uses_only_allowlisted_path_and_no_retry(path):
     pool = FakePool()
     transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
