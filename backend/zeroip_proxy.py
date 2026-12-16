@@ -112,6 +112,32 @@ class ZeroIPOrderTransport:
             redirect=False,
         )
 
+    def verify_egress_ipv6(self):
+        """Return the IP observed by an external echo service through this proxy.
+
+        This is a diagnostic GET only; it does not contact an order endpoint.
+        """
+        response = self._pool.request(
+            "GET",
+            "https://api64.ipify.org",
+            headers={"User-Agent": "IndiaTradingDesk-ZeroIP-probe/1.0"},
+            timeout=Timeout(connect=self.config.connect_timeout,
+                            read=self.config.read_timeout),
+            retries=False,
+            redirect=False,
+        )
+        if int(response.status) != 200:
+            raise RuntimeError(f"IP echo service returned HTTP {response.status}.")
+        observed = response.data.decode("ascii", errors="strict").strip()
+        try:
+            parsed = ipaddress.ip_address(observed)
+        except ValueError as exc:
+            raise RuntimeError("IP echo service did not return a valid IP address.") from exc
+        if parsed.version != 6:
+            raise RuntimeError("Proxy egress did not present an IPv6 address.")
+        expected = ipaddress.ip_address(self.config.ipv6_address)
+        return {"observed_ipv6": str(parsed), "matches_configured": parsed == expected}
+
     def post_order(self, path: str, payload: Mapping, angel_headers: Mapping):
         """POST an Angel One order endpoint through Zero IP, without retries."""
         if path not in ALLOWED_ORDER_PATHS:
