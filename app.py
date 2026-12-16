@@ -857,7 +857,9 @@ def black_scholes(spot, strike, days, rate_pct, iv_pct, option_type):
             "Theta/day": theta_daily, "Vega per 1 IV point": vega}
 
 
-ANGEL_BASE = "https://apiconnect.angelone.in"
+# Angel One documents this v2 host for IPv4/IPv6 SmartAPI access.
+# Zero IP order-only proxy routing will be added separately; read-only calls stay direct.
+ANGEL_BASE = "https://apiconnect-v2.angelone.in"
 ANGEL_MASTER_URL = "https://margincalculator.angelone.in/OpenAPI_File/files/OpenAPIScripMaster.json"
 
 @st.cache_data(ttl=86400, show_spinner=False)
