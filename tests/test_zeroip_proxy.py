@@ -110,3 +110,14 @@ def test_proxy_credentials_cannot_be_passed_as_origin_headers():
             {"Authorization": "Bearer angel", "Proxy-Authorization": "Bearer leak"},
         )
     assert pool.calls == []
+
+
+def test_streamlit_secrets_loader_reads_only_named_secret_keys():
+    loaded = ZeroIPConfig.from_streamlit_secrets({
+        "ZEROIP_PROXY_TOKEN": "streamlit-secret",
+        "ZEROIP_IPV6": "2001:db8::99",
+    })
+    assert loaded.bearer_token == "streamlit-secret"
+    assert loaded.ipv6_address == "2001:db8::99"
+    with pytest.raises(RuntimeError, match="Streamlit App Secrets"):
+        ZeroIPConfig.from_streamlit_secrets({})
