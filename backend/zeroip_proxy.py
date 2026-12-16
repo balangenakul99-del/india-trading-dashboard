@@ -1,0 +1,131 @@
+"""Order-only HTTPS CONNECT transport for Snipy Zero IP.
+
+This module is transport plumbing only. It does not authenticate to Angel One,
+construct broker orders, or enable live trading. Proxy credentials are used
+only as CONNECT headers and are never attached to the Angel One request.
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+from dataclasses import dataclass
+from typing import Mapping, Optional
+from urllib.parse import urlsplit
+
+import urllib3
+from urllib3.util import Timeout
+
+
+ANGEL_V2_ORIGIN = "https://apiconnect-v2.angelone.in"
+ZERO_IP_PROXY = "http://zeroip.snipy.in:8443"
+ALLOWED_ORDER_PATHS = frozenset({
+    "/rest/secure/angelbroking/order/v1/placeOrder",
+    "/rest/secure/angelbroking/order/v1/modifyOrder",
+    "/rest/secure/angelbroking/order/v1/cancelOrder",
+})
+
+
+@dataclass(frozen=True)
+class ZeroIPConfig:
+    bearer_token: str
+    ipv6_address: str
+    proxy_url: str = ZERO_IP_PROXY
+    connect_timeout: float = 5.0
+    read_timeout: float = 10.0
+
+    def __post_init__(self):
+        if not isinstance(self.bearer_token, str) or not self.bearer_token.strip():
+            raise ValueError("Zero IP bearer token is required.")
+        try:
+            parsed = ipaddress.ip_address(self.ipv6_address)
+        except ValueError as exc:
+            raise ValueError("ZEROIP_IPV6 must be a valid IPv6 address.") from exc
+        if parsed.version != 6:
+            raise ValueError("ZEROIP_IPV6 must be an IPv6 address.")
+        proxy = urlsplit(self.proxy_url)
+        if proxy.scheme != "http" or not proxy.hostname or not proxy.port:
+            raise ValueError("Zero IP proxy must be an http:// host:port CONNECT proxy.")
+        if proxy.username or proxy.password or proxy.query or proxy.fragment:
+            raise ValueError("Do not embed credentials or extra parameters in the proxy URL.")
+        if self.connect_timeout <= 0 or self.read_timeout <= 0:
+            raise ValueError("Proxy timeouts must be positive.")
+
+    @classmethod
+    def from_env(cls, environ: Optional[Mapping[str, str]] = None) -> "ZeroIPConfig":
+        env = os.environ if environ is None else environ
+        token = env.get("ZEROIP_PROXY_TOKEN", "").strip()
+        ipv6 = env.get("ZEROIP_IPV6", "").strip()
+        if not token or not ipv6:
+            raise RuntimeError(
+                "Configure ZEROIP_PROXY_TOKEN and ZEROIP_IPV6 in the deployment secrets."
+            )
+        return cls(bearer_token=token, ipv6_address=ipv6)
+
+
+class ZeroIPOrderTransport:
+    """Send only approved Angel One order POSTs through the Zero IP tunnel.
+
+    No retry is attempted. A timeout or connection loss after a POST is an
+    ambiguous submission and must be reconciled against Angel One's order book
+    before any new order is considered.
+    """
+
+    def __init__(self, config: ZeroIPConfig, *, proxy_manager=None):
+        self.config = config
+        # urllib3 ProxyManager's proxy_headers are emitted to the proxy during
+        # HTTPS CONNECT; they are not included in the tunneled origin request.
+        self._proxy_headers = {
+            "Proxy-Authorization": f"Bearer {config.bearer_token}",
+            "X-Snipy-Proxy-IPv6": config.ipv6_address,
+        }
+        self._pool = proxy_manager or urllib3.ProxyManager(
+            config.proxy_url,
+            proxy_headers=self._proxy_headers,
+            cert_reqs="CERT_REQUIRED",
+            retries=False,
+        )
+
+    def probe(self):
+        """Perform a non-order HEAD request to verify proxy CONNECT + TLS.
+
+        Any HTTP response (including 4xx/5xx) proves that the HTTPS request
+        reached the Angel One host; callers must inspect the status separately.
+        """
+        return self._pool.request(
+            "HEAD",
+            ANGEL_V2_ORIGIN + "/",
+            headers={"User-Agent": "IndiaTradingDesk-ZeroIP-probe/1.0"},
+            timeout=Timeout(connect=self.config.connect_timeout,
+                            read=self.config.read_timeout),
+            retries=False,
+            redirect=False,
+        )
+
+    def post_order(self, path: str, payload: Mapping, angel_headers: Mapping):
+        """POST an Angel One order endpoint through Zero IP, without retries."""
+        if path not in ALLOWED_ORDER_PATHS:
+            raise ValueError("Only Angel One place/modify/cancel order paths are allowed.")
+        if not isinstance(payload, Mapping):
+            raise TypeError("Order payload must be a mapping.")
+        if not isinstance(angel_headers, Mapping) or not angel_headers:
+            raise ValueError("Angel One request headers are required.")
+
+        # Guard against accidental proxy credential leakage into origin headers.
+        headers = dict(angel_headers)
+        forbidden = {"proxy-authorization", "x-snipy-proxy-ipv6"}
+        if forbidden.intersection(str(k).lower() for k in headers):
+            raise ValueError("Proxy credentials must not be supplied as origin headers.")
+        headers["Content-Type"] = "application/json"
+
+        import json
+        body = json.dumps(dict(payload), separators=(",", ":"), allow_nan=False).encode("utf-8")
+        return self._pool.request(
+            "POST",
+            ANGEL_V2_ORIGIN + path,
+            body=body,
+            headers=headers,
+            timeout=Timeout(connect=self.config.connect_timeout,
+                            read=self.config.read_timeout),
+            retries=False,
+            redirect=False,
+        )
