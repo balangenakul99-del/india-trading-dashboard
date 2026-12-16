@@ -118,7 +118,7 @@ def test_proxy_headers_are_configured_on_proxy_manager_only(monkeypatch):
 
     monkeypatch.setattr(module.urllib3, "ProxyManager", fake_manager)
     ZeroIPOrderTransport(config())
-    assert captured["url"] == "http://zeroip.snipy.in:8443"
+    assert captured["url"] == "https://zeroip.snipy.in:8443"
     assert captured["proxy_headers"] == {
         "Proxy-Authorization": "Bearer test-secret",
         "X-Snipy-Proxy-IPv6": "2001:db8::1234",
