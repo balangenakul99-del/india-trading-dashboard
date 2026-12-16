@@ -61,6 +61,17 @@ class ZeroIPConfig:
             )
         return cls(bearer_token=token, ipv6_address=ipv6)
 
+    @classmethod
+    def from_streamlit_secrets(cls, secrets) -> "ZeroIPConfig":
+        """Load root-level ZEROIP_* keys from a Streamlit secrets mapping."""
+        token = str(secrets.get("ZEROIP_PROXY_TOKEN", "")).strip()
+        ipv6 = str(secrets.get("ZEROIP_IPV6", "")).strip()
+        if not token or not ipv6:
+            raise RuntimeError(
+                "Add ZEROIP_PROXY_TOKEN and ZEROIP_IPV6 to Streamlit App Secrets."
+            )
+        return cls(bearer_token=token, ipv6_address=ipv6)
+
 
 class ZeroIPOrderTransport:
     """Send only approved Angel One order POSTs through the Zero IP tunnel.
