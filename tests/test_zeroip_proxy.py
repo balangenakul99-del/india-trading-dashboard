@@ -1,0 +1,112 @@
+import json
+import pytest
+
+from backend.zeroip_proxy import (
+    ALLOWED_ORDER_PATHS,
+    ZeroIPConfig,
+    ZeroIPOrderTransport,
+)
+
+
+class FakePool:
+    def __init__(self):
+        self.calls = []
+
+    def request(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return {"status": 200}
+
+
+def config(**overrides):
+    values = {
+        "bearer_token": "test-secret",
+        "ipv6_address": "2001:db8::1234",
+    }
+    values.update(overrides)
+    return ZeroIPConfig(**values)
+
+
+def test_config_requires_valid_ipv6_and_secret():
+    with pytest.raises(ValueError, match="IPv6"):
+        config(ipv6_address="192.0.2.10")
+    with pytest.raises(ValueError, match="valid IPv6"):
+        config(ipv6_address="not-an-ip")
+    with pytest.raises(ValueError, match="bearer token"):
+        config(bearer_token=" ")
+
+
+def test_environment_config_requires_both_values():
+    with pytest.raises(RuntimeError, match="ZEROIP_PROXY_TOKEN"):
+        ZeroIPConfig.from_env({})
+    loaded = ZeroIPConfig.from_env({
+        "ZEROIP_PROXY_TOKEN": "secret",
+        "ZEROIP_IPV6": "2001:db8::1",
+    })
+    assert loaded.ipv6_address == "2001:db8::1"
+
+
+def test_probe_is_head_only_and_does_not_call_an_order_endpoint():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    result = transport.probe()
+    assert result == {"status": 200}
+    args, kwargs = pool.calls[0]
+    assert args[:2] == ("HEAD", "https://apiconnect-v2.angelone.in/")
+    assert kwargs["retries"] is False
+    assert kwargs["redirect"] is False
+
+
+@pytest.mark.parametrize("path", sorted(ALLOWED_ORDER_PATHS))
+def test_order_post_uses_only_allowlisted_path_and_no_retry(path):
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    transport.post_order(path, {"variety": "NORMAL"}, {"Authorization": "Bearer angel"})
+    args, kwargs = pool.calls[0]
+    assert args[0] == "POST"
+    assert args[1] == "https://apiconnect-v2.angelone.in" + path
+    assert kwargs["retries"] is False
+    assert kwargs["redirect"] is False
+    assert json.loads(kwargs["body"]) == {"variety": "NORMAL"}
+    assert "Proxy-Authorization" not in kwargs["headers"]
+    assert "X-Snipy-Proxy-IPv6" not in kwargs["headers"]
+
+
+def test_non_order_paths_and_methods_are_not_exposed():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    with pytest.raises(ValueError, match="Only Angel One"):
+        transport.post_order("/rest/secure/angelbroking/order/v1/getOrderBook",
+                             {}, {"Authorization": "Bearer angel"})
+    assert pool.calls == []
+
+
+def test_proxy_headers_are_configured_on_proxy_manager_only(monkeypatch):
+    import backend.zeroip_proxy as module
+
+    captured = {}
+
+    def fake_manager(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return FakePool()
+
+    monkeypatch.setattr(module.urllib3, "ProxyManager", fake_manager)
+    ZeroIPOrderTransport(config())
+    assert captured["url"] == "http://zeroip.snipy.in:8443"
+    assert captured["proxy_headers"] == {
+        "Proxy-Authorization": "Bearer test-secret",
+        "X-Snipy-Proxy-IPv6": "2001:db8::1234",
+    }
+    assert captured["cert_reqs"] == "CERT_REQUIRED"
+    assert captured["retries"] is False
+
+
+def test_proxy_credentials_cannot_be_passed_as_origin_headers():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    with pytest.raises(ValueError, match="Proxy credentials"):
+        transport.post_order(
+            next(iter(ALLOWED_ORDER_PATHS)), {},
+            {"Authorization": "Bearer angel", "Proxy-Authorization": "Bearer leak"},
+        )
+    assert pool.calls == []
