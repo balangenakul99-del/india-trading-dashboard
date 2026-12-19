@@ -484,6 +484,17 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     ]
     for label, passed in readiness:
         st.write(("✓ " if passed else "○ ") + label)
+    proposal = st.session_state.get("live_candidate_proposal")
+    if proposal:
+        contract = proposal["contract"]
+        st.info(
+            f"Research candidate: {contract['symbol']} · {proposal['quantity']} units · "
+            f"limit estimate ₹{proposal['limit_price']:.2f} · budget ₹{proposal['budget']:.0f}"
+        )
+        st.caption(
+            f"Resolved from Angel One instrument master at {contract['master_verified_at']}. "
+            "This candidate is research-only and cannot be submitted from this build."
+        )
     st.caption(
         "A green readiness item is not permission to trade. The execution engine still needs "
         "a verified account preflight, durable order reconciliation, exit handling, strategy "
