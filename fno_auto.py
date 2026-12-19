@@ -1,6 +1,8 @@
 """Streamlit workspace for live Angel One F&O readiness and market monitoring."""
 from datetime import datetime
 import platform
+import socket
+import uuid
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -10,6 +12,8 @@ from backend.angel_credentials import (
     load_saved_credentials, save_credentials, totp_now,
 )
 from backend.live_trading import live_trading_status
+from backend.angel_account_api import AngelOneAccountAPI
+from backend.angel_order_api import AngelOneSession
 from backend.zeroip_proxy import ZeroIPConfig, ZeroIPOrderTransport
 
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
@@ -25,7 +29,7 @@ def _clear_angel_session():
         manager.stop()
     st.session_state.pop("angel_stream_manager", None)
     for key in ("angel_jwt", "angel_feed", "angel_client", "angel_api",
-                "angel_login_time", "angel_master_df", "auto_fno_master"):
+                "angel_login_time", "angel_master_df", "auto_fno_master", "angel_account_snapshot", "zeroip_egress_verified"):
         st.session_state.pop(key, None)
 
 
@@ -50,6 +54,60 @@ def _establish_session(angel_login, credentials):
     st.session_state["angel_client"] = credentials["client_code"]
     st.session_state["angel_api"] = credentials["api_key"]
     st.session_state["angel_login_time"] = datetime.now(IST).isoformat()
+
+def _build_account_api():
+    """Build read-only Angel One account access through the configured Zero IP route."""
+    api_key = str(st.session_state.get("angel_api", "")).strip()
+    client_code = str(st.session_state.get("angel_client", "")).strip()
+    jwt = str(st.session_state.get("angel_jwt", "")).strip()
+    if not all((api_key, client_code, jwt)):
+        raise RuntimeError("Connect the Angel One session first.")
+    try:
+        config = ZeroIPConfig.from_streamlit_secrets(st.secrets)
+    except Exception as exc:
+        raise RuntimeError("Configure ZEROIP_PROXY_TOKEN and ZEROIP_IPV6 in Streamlit secrets.") from exc
+    local_ip = str(st.secrets.get("ANGEL_CLIENT_LOCAL_IP", "")).strip()
+    if not local_ip:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 1))
+            local_ip = probe.getsockname()[0]
+        finally:
+            probe.close()
+    mac = str(st.secrets.get("ANGEL_MAC_ADDRESS", "")).strip()
+    if not mac:
+        node = uuid.getnode()
+        mac = ":".join(f"{(node >> shift) & 0xff:02x}" for shift in range(40, -1, -8))
+    session = AngelOneSession(
+        api_key=api_key, client_code=client_code, jwt_token=jwt,
+        client_local_ip=local_ip, client_public_ip=config.ipv6_address,
+        mac_address=mac,
+    )
+    transport = ZeroIPOrderTransport(config)
+    return AngelOneAccountAPI(session=session, transport=transport), transport
+
+
+def _refresh_account_snapshot():
+    account_api, transport = _build_account_api()
+    egress = transport.verify_egress_ipv6()
+    configured_ip = str(st.secrets.get("ZEROIP_IPV6", "")).strip()
+    if (
+        not isinstance(egress, dict)
+        or egress.get("matches_configured") is not True
+        or str(egress.get("observed_ipv6", "")).strip() != configured_ip
+    ):
+        raise RuntimeError("Zero IP static IPv6 egress did not match the configured address.")
+    snapshot = {
+        "captured_at": datetime.now(IST).isoformat(),
+        "orders": account_api.get_order_book(),
+        "trades": account_api.get_trade_book(),
+        "positions": account_api.get_positions(),
+        "rms": account_api.get_rms(),
+    }
+    st.session_state["angel_account_snapshot"] = snapshot
+    st.session_state["zeroip_egress_verified"] = True
+    return snapshot
+
 
 def _connect_broker(angel_login):
     if st.session_state.get("angel_jwt"):
@@ -233,6 +291,48 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                     st.rerun()
                 except CredentialStoreUnavailable as exc:
                     st.warning(str(exc))
+
+    with st.expander("Read-only Angel One account check", expanded=False):
+        st.caption("Refreshes order book, trade book, NFO positions and available cash. This does not place or modify orders.")
+        if st.button("Refresh broker account snapshot", key="angel_account_refresh"):
+            try:
+                _refresh_account_snapshot()
+                st.success("Angel One account snapshot refreshed.")
+            except Exception as exc:
+                st.session_state["zeroip_egress_verified"] = False
+                st.error(f"Account check failed safely ({type(exc).__name__}): {exc}")
+        account_snapshot = st.session_state.get("angel_account_snapshot")
+        if account_snapshot:
+            try:
+                age = (
+                    datetime.now(IST)
+                    - datetime.fromisoformat(account_snapshot["captured_at"]).astimezone(IST)
+                ).total_seconds()
+                rms = account_snapshot["rms"]
+                positions = [
+                    row for row in account_snapshot["positions"]
+                    if str(row.get("exchange", "")).upper() == "NFO"
+                    and float(row.get("netqty") or 0) != 0
+                ]
+                terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
+                pending = [
+                    row for row in account_snapshot["orders"]
+                    if str(row.get("exchange", "")).upper() == "NFO"
+                    and str(row.get("orderstatus") or row.get("status") or "").lower() not in terminal
+                ]
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Available cash", f"₹{float(rms['availablecash']):,.2f}")
+                c2.metric("Open NFO positions", len(positions))
+                c3.metric("Pending NFO orders", len(pending))
+                st.caption(f"Broker snapshot age: {age:.1f}s · captured {account_snapshot['captured_at']}")
+                if age < 0 or age > 30:
+                    st.warning("Account snapshot is stale. Refresh before running trade analysis.")
+                if positions:
+                    st.dataframe(pd.DataFrame(positions), use_container_width=True, hide_index=True)
+                if pending:
+                    st.dataframe(pd.DataFrame(pending), use_container_width=True, hide_index=True)
+            except Exception as exc:
+                st.error(f"Stored broker snapshot is invalid ({type(exc).__name__}). Refresh it.")
 
     try:
         master = _load_option_master(master_loader)
