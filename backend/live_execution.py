@@ -18,6 +18,7 @@ from backend.angel_order_api import (
 )
 from backend.execution_safety import ExecutionLedger
 from backend.nse_session import is_verified_fno_session
+from backend.account_snapshot import summarize_account_snapshot
 
 
 class LiveExecutionCoordinator:
@@ -125,6 +126,18 @@ class LiveExecutionCoordinator:
             raise ValueError("Broker RMS snapshot has an invalid shape.")
 
         timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
+        if not all(isinstance(row, dict) for row in trade_book):
+            raise ValueError("Broker trade book contains an invalid row.")
+        snapshot_summary = summarize_account_snapshot(
+            {
+                "captured_at": timestamp,
+                "orders": order_book,
+                "trades": trade_book,
+                "positions": positions,
+                "rms": rms,
+            },
+            now=datetime.now(ZoneInfo("Asia/Kolkata")),
+        )
         for snapshot_type, payload in (
             ("orders", order_book),
             ("trades", trade_book),
@@ -234,7 +247,9 @@ class LiveExecutionCoordinator:
             "manual_review": manual_review,
             "snapshot_timestamp": timestamp,
             "positions_count": len(positions),
-            "rms_available_cash": rms.get("availablecash"),
+            "open_nfo_positions": len(snapshot_summary["open_positions"]),
+            "pending_nfo_orders": len(snapshot_summary["pending_orders"]),
+            "rms_available_cash": snapshot_summary["available_cash"],
         }
 
     def _verify_exit_capacity(self, *, contract: dict, quantity: int) -> dict:
