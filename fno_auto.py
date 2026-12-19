@@ -30,7 +30,7 @@ def _clear_angel_session():
         manager.stop()
     st.session_state.pop("angel_stream_manager", None)
     for key in ("angel_jwt", "angel_feed", "angel_client", "angel_api",
-                "angel_login_time", "angel_master_df", "auto_fno_master", "angel_account_snapshot", "zeroip_egress_verified"):
+                "angel_login_time", "angel_master_df", "auto_fno_master", "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal", "angel_stream_scenario_result"):
         st.session_state.pop(key, None)
 
 
