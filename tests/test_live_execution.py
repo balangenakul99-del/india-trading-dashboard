@@ -28,6 +28,12 @@ class FakeOrderAPI:
             raise self.error
         return self.result
 
+    def cancel_order(self, **kwargs):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.result
+
 
 def make_coordinator(tmp_path, api, account_api=None):
     ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
@@ -309,3 +315,52 @@ def test_sell_cannot_create_naked_or_oversized_position(tmp_path, positions, qua
 
     assert api.calls == 0
     assert ledger.unresolved_orders() == []
+
+
+
+def test_cancel_request_stays_pending_until_broker_confirms_cancel(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    result = coordinator.cancel_confirmed_order(
+        intent_id=intent["id"], user_confirmed=True
+    )
+
+    assert result["cancel_requested"] is True
+    assert ledger.unresolved_orders()[0]["state"] == "CANCEL_PENDING"
+    account.orders = [{
+        "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "cancelled",
+        "filledshares": "0",
+    }]
+    coordinator.reconcile_broker_state(account_api=account)
+    assert ledger.events(intent["id"])[-1]["to_state"] == "CANCELLED"
+
+
+def test_cancel_requires_confirmation_and_known_open_order(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    with pytest.raises(LiveOrderBlocked, match="Explicit confirmation"):
+        coordinator.cancel_confirmed_order(intent_id=intent["id"])
+    assert api.calls == 0
+
+    account.orders[0]["orderstatus"] = "complete"
+    with pytest.raises(LiveOrderBlocked, match="already complete"):
+        coordinator.cancel_confirmed_order(
+            intent_id=intent["id"], user_confirmed=True
+        )
+    assert api.calls == 0
