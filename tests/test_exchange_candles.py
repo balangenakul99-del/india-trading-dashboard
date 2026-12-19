@@ -94,3 +94,18 @@ def test_token_histories_are_isolated():
     assert agg.add_tick(tick(20, 100, 1, token="111"), now=now)
     assert not agg.tick_history(1, "222")
     assert agg.tick_history(1, "111")
+
+
+
+def test_volume_is_not_attributed_across_missing_candle_intervals():
+    agg = ExchangeCandleAggregator()
+    first = tick(10, 100, 1, volume=1000)
+    later = tick(10, 105, 2, volume=1300)
+    later_stamp = datetime(2026, 12, 15, 10, 10, 10, tzinfo=IST)
+    later["exchange_timestamp"] = later_stamp.isoformat()
+    later["exchange_timestamp_epoch_ms"] = int(later_stamp.timestamp() * 1000)
+    assert agg.add_tick(first, now=datetime(2026, 12, 15, 10, 0, 11, tzinfo=IST))
+    assert agg.add_tick(later, now=later_stamp.replace(microsecond=0) + __import__("datetime").timedelta(seconds=1))
+    bars = agg.completed_bars(1, "99926000", now=datetime(2026, 12, 15, 10, 15, 1, tzinfo=IST))
+    assert len(bars) == 2
+    assert bars["Volume"].tolist() == [0, 0]
