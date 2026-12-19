@@ -155,6 +155,65 @@ def build_nfo_limit_order(
     }
 
 
+
+def build_nfo_stoploss_sell_order(
+    *,
+    contract: Mapping,
+    trigger_price: float,
+    limit_price: float,
+    quantity: int,
+    product_type: str = "INTRADAY",
+) -> dict:
+    """Build a broker-hosted NFO SELL stop-loss-limit order for a verified long."""
+    if not isinstance(contract, Mapping):
+        raise TypeError("A verified contract mapping is required.")
+    symbol = str(contract.get("symbol", "")).strip().upper()
+    token = str(contract.get("token", "")).strip()
+    try:
+        expiry = contract.get("expiry")
+        expiry_date = expiry if isinstance(expiry, date) else datetime.strptime(
+            str(expiry).strip().upper(), "%d%b%Y"
+        ).date()
+        lot_size = float(contract.get("lot_size"))
+        tick = float(contract.get("tick_size"))
+        trigger = float(trigger_price)
+        limit = float(limit_price)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Stop-loss contract, expiry, lot, tick and prices must be valid.") from exc
+    if not symbol.startswith(("NIFTY", "BANKNIFTY")) or not symbol.endswith(("CE", "PE")) or not token.isdigit():
+        raise ValueError("Only verified NIFTY/BANKNIFTY NFO index-option contracts are supported.")
+    if expiry_date < datetime.now(ZoneInfo("Asia/Kolkata")).date():
+        raise ValueError("Expired option contracts cannot be protected.")
+    if not math.isfinite(lot_size) or lot_size <= 0 or not lot_size.is_integer():
+        raise ValueError("Contract lot size is invalid.")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0 or quantity % int(lot_size):
+        raise ValueError("Stop-loss quantity must be a positive whole number of contract lots.")
+    if not math.isfinite(tick) or tick <= 0 or not math.isfinite(trigger) or not math.isfinite(limit) or trigger <= 0 or limit <= 0:
+        raise ValueError("Stop-loss trigger and limit prices must be positive and finite.")
+    if trigger <= limit:
+        raise ValueError("For a SELL stop-loss-limit, trigger price must be above the limit price.")
+    if abs(trigger / tick - round(trigger / tick)) > 1e-7 or abs(limit / tick - round(limit / tick)) > 1e-7:
+        raise ValueError("Stop-loss trigger and limit prices must align to the contract tick size.")
+    product_type = str(product_type).strip().upper()
+    if product_type not in {"INTRADAY", "CARRYFORWARD"}:
+        raise ValueError("Unsupported NFO product type.")
+    return {
+        "variety": "STOPLOSS",
+        "tradingsymbol": symbol,
+        "symboltoken": token,
+        "transactiontype": "SELL",
+        "exchange": "NFO",
+        "ordertype": "STOPLOSS_LIMIT",
+        "producttype": product_type,
+        "duration": "DAY",
+        "price": f"{limit:.2f}",
+        "triggerprice": f"{trigger:.2f}",
+        "squareoff": "0",
+        "stoploss": "0",
+        "quantity": str(quantity),
+    }
+
+
 class AngelOneOrderAPI:
     """Small, no-retry order boundary. No strategy or background worker lives here."""
 
@@ -247,6 +306,25 @@ class AngelOneOrderAPI:
         )
         return self._post_order_action(PLACE_ORDER_PATH, payload)
 
+    def place_stoploss_limit_order(
+        self, *, contract: Mapping, trigger_price: float, limit_price: float,
+        quantity: int, product_type: str = "INTRADAY",
+        user_confirmed: bool = False,
+    ) -> dict:
+        """Place a confirmed broker-hosted NFO SELL stop-loss-limit order."""
+        if not self.live_enabled:
+            raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
+        if self.kill_switch.kill_switch_active():
+            raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Transaction-specific stop-loss confirmation is required.")
+        payload = build_nfo_stoploss_sell_order(
+            contract=contract, trigger_price=trigger_price,
+            limit_price=limit_price, quantity=quantity,
+            product_type=product_type,
+        )
+        return self._post_order_action(PLACE_ORDER_PATH, payload)
+
     def modify_limit_order(
         self, *, order_id: str, contract: Mapping, side: str, price: float,
         quantity: int, budget: float | None = None,
@@ -269,13 +347,16 @@ class AngelOneOrderAPI:
         payload["orderid"] = broker_id
         return self._post_order_action(MODIFY_ORDER_PATH, payload)
 
-    def cancel_order(self, *, order_id: str, user_confirmed: bool = False) -> dict:
+    def cancel_order(self, *, order_id: str, variety: str = "NORMAL", user_confirmed: bool = False) -> dict:
         """Cancel an existing normal order; allowed even when the kill switch is ON."""
         if user_confirmed is not True:
             raise LiveOrderBlocked("Explicit confirmation is required to cancel this broker order.")
         broker_id = str(order_id or "").strip()
         if not broker_id:
             raise ValueError("A broker order ID is required for cancellation.")
+        order_variety = str(variety).strip().upper()
+        if order_variety not in {"NORMAL", "STOPLOSS"}:
+            raise ValueError("Unsupported order variety for cancellation.")
         return self._post_order_action(
-            CANCEL_ORDER_PATH, {"variety": "NORMAL", "orderid": broker_id}
+            CANCEL_ORDER_PATH, {"variety": order_variety, "orderid": broker_id}
         )
