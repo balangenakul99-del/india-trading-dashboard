@@ -718,6 +718,8 @@ def test_stoploss_submission_blocks_without_matching_long_position(tmp_path):
             trigger_price=9.50,
             limit_price=9.40,
             quantity=65,
+            reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
             user_confirmed=True,
         )
     assert api.calls == 0
