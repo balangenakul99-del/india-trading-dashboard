@@ -695,6 +695,8 @@ def test_stoploss_submission_requires_matching_long_position_and_records_order(t
         trigger_price=9.50,
         limit_price=9.40,
         quantity=65,
+        reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
         user_confirmed=True,
     )
     assert result["order_id"] == "ANGEL-1"
@@ -761,6 +763,8 @@ def test_stoploss_requires_explicit_confirmation(tmp_path):
             idempotency_key="protective-stop-unconfirmed",
             contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
             quantity=65,
+            reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
         )
     assert api.calls == 0
     assert ledger.unresolved_orders() == []
