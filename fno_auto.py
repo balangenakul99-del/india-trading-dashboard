@@ -13,6 +13,7 @@ from backend.angel_credentials import (
 )
 from backend.live_trading import live_trading_status
 from backend.angel_account_api import AngelOneAccountAPI
+from backend.account_snapshot import summarize_account_snapshot
 from backend.angel_order_api import AngelOneSession
 from backend.zeroip_proxy import ZeroIPConfig, ZeroIPOrderTransport
 
@@ -306,29 +307,14 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         account_snapshot = st.session_state.get("angel_account_snapshot")
         if account_snapshot:
             try:
-                age = (
-                    datetime.now(IST)
-                    - datetime.fromisoformat(account_snapshot["captured_at"]).astimezone(IST)
-                ).total_seconds()
-                rms = account_snapshot["rms"]
-                positions = [
-                    row for row in account_snapshot["positions"]
-                    if str(row.get("exchange", "")).upper() == "NFO"
-                    and float(row.get("netqty") or 0) != 0
-                ]
-                terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
-                pending = [
-                    row for row in account_snapshot["orders"]
-                    if str(row.get("exchange", "")).upper() == "NFO"
-                    and str(row.get("orderstatus") or row.get("status") or "").lower() not in terminal
-                ]
+                summary = summarize_account_snapshot(account_snapshot, now=datetime.now(IST))
+                positions = summary["open_positions"]
+                pending = summary["pending_orders"]
                 c1, c2, c3 = st.columns(3)
-                c1.metric("Available cash", f"₹{float(rms['availablecash']):,.2f}")
+                c1.metric("Available cash", f"₹{summary['available_cash']:,.2f}")
                 c2.metric("Open NFO positions", len(positions))
                 c3.metric("Pending NFO orders", len(pending))
-                st.caption(f"Broker snapshot age: {age:.1f}s · captured {account_snapshot['captured_at']}")
-                if age < 0 or age > 30:
-                    st.warning("Account snapshot is stale. Refresh before running trade analysis.")
+                st.caption(f"Broker snapshot age: {summary['age_seconds']:.1f}s · captured {summary['captured_at']}")
                 if positions:
                     st.dataframe(pd.DataFrame(positions), use_container_width=True, hide_index=True)
                 if pending:
@@ -478,25 +464,11 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     cash_ready = False
     if account_snapshot:
         try:
-            account_age = (
-                datetime.now(IST)
-                - datetime.fromisoformat(account_snapshot["captured_at"]).astimezone(IST)
-            ).total_seconds()
-            account_fresh = -2 <= account_age <= 30
-            open_positions = [
-                row for row in account_snapshot["positions"]
-                if str(row.get("exchange", "")).upper() == "NFO"
-                and float(row.get("netqty") or 0) != 0
-            ]
-            terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
-            pending_orders = [
-                row for row in account_snapshot["orders"]
-                if str(row.get("exchange", "")).upper() == "NFO"
-                and str(row.get("orderstatus") or row.get("status") or "").lower() not in terminal
-            ]
-            account_flat = not open_positions
-            no_pending_orders = not pending_orders
-            cash_ready = float(account_snapshot["rms"]["availablecash"]) >= 1000
+            summary = summarize_account_snapshot(account_snapshot, now=datetime.now(IST))
+            account_fresh = True
+            account_flat = not summary["open_positions"]
+            no_pending_orders = not summary["pending_orders"]
+            cash_ready = summary["available_cash"] >= 1000
         except Exception:
             account_fresh = account_flat = no_pending_orders = cash_ready = False
     readiness = [
