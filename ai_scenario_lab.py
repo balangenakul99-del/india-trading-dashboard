@@ -15,8 +15,6 @@ from backend.contract_specs import lookup_index_option_spec
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order, get_nse_lot_sizes
 
 IST = ZoneInfo("Asia/Kolkata")
-RISK_FREE_RATE = 0.065
-
 
 def _research_bias(market, nifty, bank, read):
     score, evidence = 0.0, []
