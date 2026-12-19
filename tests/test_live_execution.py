@@ -369,7 +369,7 @@ def test_cancel_requires_confirmation_and_known_open_order(tmp_path):
     assert api.calls == 0
 
     account.orders[0]["orderstatus"] = "complete"
-    with pytest.raises(LiveOrderBlocked, match="already complete"):
+    with pytest.raises(LiveOrderBlocked, match="status is complete"):
         coordinator.cancel_confirmed_order(
             intent_id=intent["id"], user_confirmed=True
         )
@@ -548,3 +548,21 @@ def test_sell_exit_does_not_depend_on_fresh_entry_signal(tmp_path):
 
     assert result["order_id"] == "ANGEL-1"
     assert api.calls == 1
+
+
+
+def test_cancel_blocks_unknown_broker_order_status(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{"orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "mystery"}],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    with pytest.raises(LiveOrderBlocked, match="status is mystery"):
+        coordinator.cancel_confirmed_order(
+            intent_id=intent["id"], user_confirmed=True
+        )
+    assert api.calls == 0
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
