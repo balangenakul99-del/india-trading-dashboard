@@ -176,8 +176,8 @@ class ExecutionLedger:
             switch = con.execute(
                 "SELECT value FROM execution_control WHERE key='kill_switch'"
             ).fetchone()
-            if not switch or switch["value"] != "OFF":
-                raise RuntimeError("Persistent kill switch is ON; order intent creation is blocked.")
+            if side == "BUY" and (not switch or switch["value"] != "OFF"):
+                raise RuntimeError("Persistent kill switch is ON; new BUY intent creation is blocked.")
             if con.execute("SELECT 1 FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1").fetchone():
                 raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
             cur = con.execute(
