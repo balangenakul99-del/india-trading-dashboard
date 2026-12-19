@@ -57,7 +57,15 @@ class ExchangeCandleAggregator:
             price = float(tick["ltp"])
             sequence = int(tick["sequence_number"])
             stamp = datetime.fromtimestamp(stamp_ms / 1000, tz=IST)
-            if stamp_ms <= 0 or price <= 0:
+            supplied_stamp = datetime.fromisoformat(
+                str(tick["exchange_timestamp"]).replace("Z", "+00:00")
+            )
+            if supplied_stamp.tzinfo is None:
+                return False
+            supplied_ms = int(supplied_stamp.timestamp() * 1000)
+            if abs(supplied_ms - stamp_ms) > 1:
+                return False
+            if stamp_ms <= 0 or price <= 0 or sequence < 0:
                 return False
             freshness, _ = classify_tick_freshness(
                 tick, now=now, max_age_seconds=self.max_age_seconds,
