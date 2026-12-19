@@ -180,17 +180,20 @@ def render_angel_stream_fno_research(load_data):
             }, now=current_time)
             if option_freshness != "FRESH":
                 stale_option_count += 1
-        snapshot_fresh = index_freshness == "FRESH" and stale_option_count == 0
+        account_stamp = datetime.fromisoformat(saved["account_snapshot_at"])
+        account_age = (current_time - account_stamp.astimezone(IST)).total_seconds()
+        account_fresh = -2 <= account_age <= 30
+        snapshot_fresh = index_freshness == "FRESH" and stale_option_count == 0 and account_fresh
         if not snapshot_fresh:
             st.warning(
                 f"This analysis snapshot is no longer fully fresh: index={index_freshness}, "
-                f"stale/invalid option quotes={stale_option_count}. Re-run the analysis "
-                "after receiving new Angel One ticks. No order action is available here."
+                f"stale/invalid option quotes={stale_option_count}, broker account age={account_age:.1f}s. "
+                "Refresh the Angel One account snapshot and receive new ticks before re-running."
             )
         else:
             st.success(
                 f"Snapshot freshness check: index FRESH ({index_age:.1f}s); "
-                f"all {len(saved_option_rows)} included option quotes FRESH."
+                f"all {len(saved_option_rows)} option quotes FRESH; broker account FRESH ({account_age:.1f}s)."
             )
         st.markdown("##### Verified market inputs")
         left, right = st.columns(2)
