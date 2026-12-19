@@ -1,7 +1,6 @@
 """Angel One stream-backed F&O research panel; never submits orders."""
 from __future__ import annotations
 
-import math
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -87,8 +86,6 @@ def render_angel_stream_fno_research(load_data):
                 if not account_snapshot:
                     raise ValueError("Refresh the read-only Angel One account snapshot before analysing entries.")
                 account_summary = summarize_account_snapshot(account_snapshot, now=now)
-                positions = account_snapshot["positions"]
-                orders = account_snapshot["orders"]
                 available_cash = account_summary["available_cash"]
                 if available_cash < 1000:
                     raise ValueError("Angel One available cash is below the ₹1,000 minimum strategy budget.")
