@@ -51,17 +51,18 @@ def session():
 
 
 def valid_payload():
-    return build_nfo_limit_order(
-        contract=CONTRACT, side="BUY", price=10.00, budget=1500
-    )
+    return {
+        "contract": CONTRACT, "side": "BUY", "price": 10.00, "budget": 1500
+    }
 
 
 def test_builds_one_lot_nfo_limit_order_within_budget():
     payload = valid_payload()
-    assert payload["exchange"] == "NFO"
-    assert payload["ordertype"] == "LIMIT"
-    assert payload["quantity"] == "65"
-    assert payload["transactiontype"] == "BUY"
+    order = build_nfo_limit_order(**payload)
+    assert order["exchange"] == "NFO"
+    assert order["ordertype"] == "LIMIT"
+    assert order["quantity"] == "65"
+    assert order["transactiontype"] == "BUY"
 
 
 def test_rejects_budget_excess():
@@ -97,7 +98,7 @@ def test_live_disabled_by_default_never_calls_transport():
         live_enabled=False,
     )
     with pytest.raises(LiveOrderBlocked, match="disabled"):
-        api.place_limit_order(valid_payload(), user_confirmed=True)
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert transport.calls == []
 
 
@@ -111,7 +112,7 @@ def test_kill_switch_and_missing_confirmation_block_submission():
         api.place_limit_order(valid_payload(), user_confirmed=True)
     api.kill_switch = KillSwitch(False)
     with pytest.raises(LiveOrderBlocked, match="confirmation"):
-        api.place_limit_order(valid_payload())
+        api.place_limit_order(**valid_payload())
     assert transport.calls == []
 
 
