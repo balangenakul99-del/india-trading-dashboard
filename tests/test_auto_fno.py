@@ -163,3 +163,21 @@ def test_cycle_requires_connected_stream_even_with_verified_exchange_bars(monkey
     assert captured["underlying_timestamp_verified"] is False
     assert captured["trading_session_verified"] is True
     assert captured["candles_are_completed"] is True
+
+
+
+def test_new_option_entries_pause_before_market_close(tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import pandas as pd
+
+    monkeypatch.setattr(auto_fno, "DB_PATH", tmp_path / "paper.sqlite3")
+    auto_fno.save_config(1500, 65, 0, 0.5, 2, 5, True)
+    now = datetime(2026, 12, 21, 15, 16, tzinfo=ZoneInfo("Asia/Kolkata"))
+    status = auto_fno.process_option_bar(
+        "NIFTY", pd.DataFrame(), None, lambda *args: [],
+        "api", "client", "jwt", now=now,
+        underlying_timestamp_verified=True,
+        trading_session_verified=True,
+    )
+    assert "paused 15 minutes" in status
