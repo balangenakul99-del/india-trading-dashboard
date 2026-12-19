@@ -463,8 +463,10 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         stream.get("thread_alive")
         and str(stream.get("status", "")).lower() == "connected"
     )
-    from backend.nse_session import is_verified_fno_session
-    exchange_session_ok = is_verified_fno_session(datetime.now(IST))
+    from backend.nse_session import is_verified_fno_entry_window, is_verified_fno_session
+    exchange_now = datetime.now(IST)
+    exchange_session_ok = is_verified_fno_session(exchange_now)
+    entry_window_ok = is_verified_fno_entry_window(exchange_now)
     static_ip_ok = bool(st.session_state.get("zeroip_egress_verified", False))
     account_snapshot = st.session_state.get("angel_account_snapshot")
     account_fresh = False
@@ -485,6 +487,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         ("Angel One WebSocket connected", stream_ok),
         ("Selected option contract found in Angel One master", bool(token and selected_symbol)),
         ("NSE F&O regular session and supported holiday calendar", exchange_session_ok),
+        ("New-entry cutoff before 15:15 IST", entry_window_ok),
         ("Zero IP static IPv6 diagnostic passed this session", static_ip_ok),
         ("Fresh Angel One order/position/RMS snapshot", account_fresh),
         ("No existing NFO position", account_flat),
