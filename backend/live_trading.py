@@ -10,7 +10,7 @@ LIVE_ORDER_ROUTING_ENABLED = False
 
 LIVE_BLOCKERS = (
     "Live routing remains disabled by default; the transaction-specific order confirmation UI is not implemented.",
-    "The adapter supports one-lot BUY-to-open, position-verified SELL-to-close, LIMIT modification and cancellation; broker-side stop-loss/target orders and complete automated exit management are not implemented.",
+    "The adapter supports one-lot BUY-to-open, position-verified SELL-to-close, LIMIT modification/cancellation and broker-hosted NFO STOPLOSS_LIMIT construction. Protective-order lifecycle, OCO target management and live-account validation are not complete.",
     "The broker adapter and coordinator are not yet integrated with the AI strategy or a supervised execution worker.",
     "The user has confirmed Angel One approval for the static-IP route; runtime Zero IP egress is still checked against the configured IPv6 before each order.",
     "The new broker account snapshots and reconciliation path have unit tests but have not been exercised against the user's live Angel One account.",
