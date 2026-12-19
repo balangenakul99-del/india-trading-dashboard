@@ -8,6 +8,7 @@ from backend.angel_order_api import (
     AngelOneOrderAPI,
     AngelOneSession,
     LiveOrderBlocked,
+    OrderRejected,
     OrderSubmissionUncertain,
     build_nfo_limit_order,
 )
@@ -152,3 +153,35 @@ def test_rejects_expired_contract():
         build_nfo_limit_order(
             contract=expired, side="BUY", price=10, budget=1500
         )
+
+
+
+def test_session_rejects_invalid_ip_and_mac_headers():
+    with pytest.raises(ValueError, match="public IP"):
+        AngelOneSession(
+            api_key="api", client_code="client", jwt_token="jwt",
+            client_local_ip="192.0.2.10", client_public_ip="not-an-ip",
+            mac_address="00:11:22:33:44:55",
+        ).headers()
+    with pytest.raises(ValueError, match="MAC address"):
+        AngelOneSession(
+            api_key="api", client_code="client", jwt_token="jwt",
+            client_local_ip="192.0.2.10", client_public_ip="198.51.100.10",
+            mac_address="not-a-mac",
+        ).headers()
+
+
+def test_parseable_broker_rejection_is_distinguished_from_uncertain():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": False, "message": "RMS: insufficient funds",
+            "errorcode": "AB101",
+        }).encode(),
+    )
+    api = AngelOneOrderAPI(
+        session=session(), transport=FakeTransport(response=response),
+        kill_switch=KillSwitch(), live_enabled=True,
+    )
+    with pytest.raises(OrderRejected, match="insufficient funds"):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
