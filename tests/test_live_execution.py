@@ -96,3 +96,19 @@ def test_local_gate_failure_is_recorded_rejected(tmp_path):
         )
 
     assert ledger.events(1)[-1]["to_state"] == "REJECTED"
+
+
+
+def test_explicit_broker_rejection_is_terminal(tmp_path):
+    from backend.angel_order_api import OrderRejected
+
+    api = FakeOrderAPI(error=OrderRejected("insufficient funds"))
+    coordinator, ledger = make_coordinator(tmp_path, api)
+
+    with pytest.raises(OrderRejected):
+        coordinator.submit_confirmed_limit_buy(
+            idempotency_key="live-order-5", contract=CONTRACT,
+            price=10.00, budget=1500, user_confirmed=True,
+        )
+
+    assert ledger.events(1)[-1]["to_state"] == "REJECTED"
