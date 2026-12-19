@@ -305,8 +305,8 @@ class AngelOneOrderAPI:
         """Place one confirmed NFO LIMIT entry/exit; never retries."""
         if not self.live_enabled:
             raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
-        if self.kill_switch.kill_switch_active():
-            raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
+        if str(side).strip().upper() == "BUY" and self.kill_switch.kill_switch_active():
+            raise LiveOrderBlocked("Persistent emergency kill switch is ON for new BUY entries.")
         if user_confirmed is not True:
             raise LiveOrderBlocked("Transaction-specific user confirmation is required.")
         payload = build_nfo_limit_order(
@@ -323,8 +323,6 @@ class AngelOneOrderAPI:
         """Place a confirmed broker-hosted NFO SELL stop-loss-limit order."""
         if not self.live_enabled:
             raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
-        if self.kill_switch.kill_switch_active():
-            raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
         if user_confirmed is not True:
             raise LiveOrderBlocked("Transaction-specific stop-loss confirmation is required.")
         payload = build_nfo_stoploss_sell_order(
