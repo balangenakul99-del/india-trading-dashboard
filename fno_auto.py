@@ -394,7 +394,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                 underlying, token, master, load_data, quote_fetcher,
                 st.session_state["angel_api"], st.session_state["angel_client"],
                 st.session_state["angel_jwt"],
-                stream_connected=bool(stream.get("thread_alive")),
+                stream_connected=bool(stream.get("thread_alive") and str(stream.get("status", "")).lower() == "connected"),
                 exchange_candles=live_bars,
             )
         except Exception as exc:
