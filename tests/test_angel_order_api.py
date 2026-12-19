@@ -291,8 +291,12 @@ def test_static_ipv6_comparison_accepts_equivalent_compressed_forms():
         }).encode(),
     )
     transport = FakeTransport(response=response)
-    angel_session = session()
-    angel_session.client_public_ip = "2001:0db8:0000:0000:0000:0000:0000:0001"
+    angel_session = AngelOneSession(
+        api_key="api", client_code="client", jwt_token="jwt",
+        client_local_ip="192.0.2.10",
+        client_public_ip="2001:0db8:0000:0000:0000:0000:0000:0001",
+        mac_address="00:11:22:33:44:55",
+    )
     api = AngelOneOrderAPI(
         session=angel_session, transport=transport, kill_switch=KillSwitch(),
         live_enabled=True,
