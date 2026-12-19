@@ -28,7 +28,7 @@ def test_orchestrator_fails_closed_without_exchange_timestamp():
         now=pd.Timestamp("2026-12-14T11:00:00+05:30").to_pydatetime(),
     )
     assert result["decision"] == "NO_TRADE"
-    assert result["paper_only"] is True
+    assert result["research_only"] is True
     assert result["order_submitted"] is False
     assert any("Exchange timestamp" in reason for reason in result["reasons"])
 
