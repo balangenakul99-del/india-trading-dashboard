@@ -98,7 +98,6 @@ def test_local_gate_failure_is_recorded_rejected(tmp_path):
     assert ledger.events(1)[-1]["to_state"] == "REJECTED"
 
 
-
 def test_explicit_broker_rejection_is_terminal(tmp_path):
     from backend.angel_order_api import OrderRejected
 
@@ -112,3 +111,77 @@ def test_explicit_broker_rejection_is_terminal(tmp_path):
         )
 
     assert ledger.events(1)[-1]["to_state"] == "REJECTED"
+
+
+class FakeAccountAPI:
+    def __init__(self, orders, trades, positions=None, rms=None):
+        self.orders = orders
+        self.trades = trades
+        self.positions = positions or []
+        self.rms = rms or {"availablecash": "1500"}
+
+    def get_order_book(self):
+        return self.orders
+
+    def get_trade_book(self):
+        return self.trades
+
+    def get_positions(self):
+        return self.positions
+
+    def get_rms(self):
+        return self.rms
+
+
+def create_acknowledged_intent(ledger, order_id="ANGEL-1"):
+    intent = ledger.create_intent(
+        idempotency_key="existing-order", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=65,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(
+        intent["id"], "ACKNOWLEDGED", event_type="ack",
+        broker_order_id=order_id,
+    )
+    return intent
+
+
+def test_reconcile_updates_fill_from_verified_order_and_trade_books(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    create_acknowledged_intent(ledger)
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "orderstatus": "complete",
+            "filledshares": "65",
+        }],
+        trades=[{"orderid": "ANGEL-1", "fillsize": "65"}],
+        positions=[{"tradingsymbol": CONTRACT["symbol"], "netqty": "65"}],
+    )
+
+    result = coordinator.reconcile_broker_state(account_api=account)
+
+    assert result["reconciled"][0]["state"] == "FILLED"
+    assert result["positions_count"] == 1
+    assert result["rms_available_cash"] == "1500"
+    assert ledger.latest_verified_observation("orders")["payload"][0]["orderid"] == "ANGEL-1"
+
+
+def test_unknown_without_broker_id_is_not_guess_matched(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    intent = ledger.create_intent(
+        idempotency_key="unknown-order", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=65,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "UNKNOWN", event_type="timeout")
+
+    result = coordinator.reconcile_broker_state(
+        account_api=FakeAccountAPI(orders=[], trades=[])
+    )
+
+    assert result["manual_review"][0]["intent_id"] == intent["id"]
+    assert ledger.unresolved_orders()[0]["state"] == "UNKNOWN"
