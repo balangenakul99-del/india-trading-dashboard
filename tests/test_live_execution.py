@@ -422,3 +422,21 @@ def test_modify_cannot_increase_quantity_or_touch_closed_orders(tmp_path):
             price=10.05, quantity=65, budget=1500, user_confirmed=True,
         )
     assert api.calls == 0
+
+
+
+def test_cancel_request_releases_if_fresh_order_book_still_shows_open(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+    coordinator.cancel_confirmed_order(intent_id=intent["id"], user_confirmed=True)
+
+    coordinator.reconcile_broker_state(account_api=account)
+
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
