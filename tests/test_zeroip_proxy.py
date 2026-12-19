@@ -2,6 +2,7 @@ import json
 import pytest
 
 from backend.zeroip_proxy import (
+    ALLOWED_ACCOUNT_READ_PATHS,
     ALLOWED_ORDER_PATHS,
     ZeroIPConfig,
     ZeroIPOrderTransport,
@@ -147,3 +148,32 @@ def test_streamlit_secrets_loader_reads_only_named_secret_keys():
     assert loaded.ipv6_address == "2001:db8::99"
     with pytest.raises(RuntimeError, match="Streamlit App Secrets"):
         ZeroIPConfig.from_streamlit_secrets({})
+
+
+
+@pytest.mark.parametrize("path", sorted(ALLOWED_ACCOUNT_READ_PATHS))
+def test_account_read_uses_only_allowlisted_get_paths(path):
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    result = transport.get_account_data(path, {"Authorization": "Bearer jwt"})
+    assert result == {"status": 200}
+    args, kwargs = pool.calls[0]
+    assert args[0] == "GET"
+    assert args[1].endswith(path)
+    assert kwargs["retries"] is False
+    assert kwargs["redirect"] is False
+
+
+def test_account_read_rejects_unlisted_paths_and_proxy_credentials():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    with pytest.raises(ValueError, match="allowlisted"):
+        transport.get_account_data("/rest/secure/angelbroking/order/v1/placeOrder", {
+            "Authorization": "Bearer jwt"
+        })
+    with pytest.raises(ValueError, match="Proxy credentials"):
+        transport.get_account_data(
+            "/rest/secure/angelbroking/order/v1/getOrderBook",
+            {"Proxy-Authorization": "Bearer leaked"},
+        )
+    assert pool.calls == []
