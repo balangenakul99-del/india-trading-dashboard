@@ -566,3 +566,19 @@ def test_cancel_blocks_unknown_broker_order_status(tmp_path):
         )
     assert api.calls == 0
     assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+
+
+
+def test_reconciliation_does_not_guess_unknown_broker_status(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    intent = create_acknowledged_intent(ledger)
+    result = coordinator.reconcile_broker_state(
+        account_api=FakeAccountAPI(
+            orders=[{"orderid": "ANGEL-1", "orderstatus": "mystery"}],
+            trades=[],
+        )
+    )
+    assert result["reconciled"] == []
+    assert result["manual_review"][0]["reason"].startswith("Unrecognized broker order status")
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
