@@ -330,6 +330,60 @@ class LiveExecutionCoordinator:
             **result,
         }
 
+    def cancel_confirmed_order(self, *, intent_id: int, user_confirmed: bool = False) -> dict:
+        """Request cancellation for a known open order; reconcile before assuming it is cancelled."""
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Explicit confirmation is required to cancel this exact order.")
+        intent = next(
+            (row for row in self.ledger.unresolved_orders() if int(row["id"]) == int(intent_id)),
+            None,
+        )
+        if intent is None or intent["state"] not in {"ACKNOWLEDGED", "PARTIALLY_FILLED"}:
+            raise LiveOrderBlocked("Only a known acknowledged/part-filled order can be cancelled.")
+        order_id = str(intent.get("broker_order_id") or "").strip()
+        if not order_id:
+            raise LiveOrderBlocked("No broker order ID is available to cancel.")
+        if self.account_api is None:
+            raise LiveOrderBlocked("Verified Angel One order-book access is required before cancellation.")
+        try:
+            orders = self.account_api.get_order_book()
+        except Exception as exc:
+            raise LiveOrderBlocked("Could not verify the broker order before cancellation.") from exc
+        if not isinstance(orders, list):
+            raise LiveOrderBlocked("Angel One order book returned an invalid response.")
+        broker_order = next(
+            (row for row in orders if isinstance(row, dict)
+             and str(row.get("orderid", "")).strip() == order_id),
+            None,
+        )
+        if broker_order is None:
+            raise LiveOrderBlocked("Broker order is absent from the latest order book; reconcile manually.")
+        status = str(broker_order.get("orderstatus") or broker_order.get("status") or "").strip().lower()
+        if status in {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}:
+            raise LiveOrderBlocked(f"Broker order is already {status}; refresh positions and trade book.")
+        timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
+        self.ledger.record_broker_observation(
+            snapshot_type="orders", source_timestamp=timestamp,
+            payload=orders, verified=True,
+        )
+        self.ledger.transition(
+            intent_id, "CANCEL_PENDING", event_type="BROKER_CANCEL_REQUEST_STARTED",
+            broker_order_id=order_id,
+        )
+        try:
+            result = self.order_api.cancel_order(
+                order_id=order_id, user_confirmed=True
+            )
+        except Exception as exc:
+            self.ledger.transition(
+                intent_id, "UNKNOWN", event_type="BROKER_CANCEL_OUTCOME_UNCERTAIN",
+                last_error=str(exc)[:500],
+            )
+            raise
+        # A successful cancel response is an acknowledgement only. The broker
+        # order book must confirm CANCELLED before the ledger marks it terminal.
+        return {"intent_id": intent_id, "cancel_requested": True, **result}
+
     def submit_confirmed_limit_buy(
         self,
         *,
