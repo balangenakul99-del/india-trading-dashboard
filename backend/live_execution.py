@@ -315,6 +315,8 @@ class LiveExecutionCoordinator:
         account_preflight: dict,
         order_type: str = "LIMIT",
         trigger_price: float | None = None,
+        reference_ltp: float | None = None,
+        reference_quote_at: str | None = None,
     ) -> dict:
         self.ledger.transition(
             intent["id"], "SUBMITTING", event_type="BROKER_SUBMISSION_STARTED",
@@ -327,6 +329,8 @@ class LiveExecutionCoordinator:
                     trigger_price=trigger_price,
                     limit_price=price,
                     quantity=quantity,
+                    reference_ltp=reference_ltp,
+                    reference_quote_at=reference_quote_at,
                     product_type=product_type,
                     user_confirmed=True,
                 )
@@ -730,5 +734,7 @@ class LiveExecutionCoordinator:
             account_preflight=account_preflight,
             order_type="STOPLOSS_LIMIT",
             trigger_price=trigger_price,
+            reference_ltp=reference_ltp,
+            reference_quote_at=reference_quote_at,
         )
 
