@@ -382,3 +382,22 @@ def test_stoploss_cancel_uses_stoploss_variety():
     )
     api.cancel_order(order_id="ANGEL-SL-1", variety="STOPLOSS", user_confirmed=True)
     assert transport.calls[0][1] == {"variety": "STOPLOSS", "orderid": "ANGEL-SL-1"}
+
+
+
+def test_stoploss_requires_live_gate_kill_switch_off_and_confirmation():
+    transport = FakeTransport()
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=True,
+    )
+    args = dict(
+        contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+        quantity=65,
+    )
+    with pytest.raises(LiveOrderBlocked, match="kill switch"):
+        api.place_stoploss_limit_order(**args, user_confirmed=True)
+    api.kill_switch = KillSwitch(False)
+    with pytest.raises(LiveOrderBlocked, match="confirmation"):
+        api.place_stoploss_limit_order(**args)
+    assert transport.calls == []
