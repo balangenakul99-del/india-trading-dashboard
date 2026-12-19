@@ -37,6 +37,9 @@ class FakeTransport:
         self.error = error
         self.calls = []
 
+    def verify_egress_ipv6(self):
+        return {"observed_ipv6": "2001:db8::1", "matches_configured": True}
+
     def post_order(self, path, payload, headers):
         self.calls.append((path, payload, headers))
         if self.error:
@@ -185,3 +188,18 @@ def test_parseable_broker_rejection_is_distinguished_from_uncertain():
     )
     with pytest.raises(OrderRejected, match="insufficient funds"):
         api.place_limit_order(**valid_payload(), user_confirmed=True)
+
+
+
+def test_static_egress_mismatch_blocks_before_post():
+    transport = FakeTransport(response=SimpleNamespace(status=200, data=b'{}'))
+    transport.verify_egress_ipv6 = lambda: {
+        "observed_ipv6": "2001:db8::2", "matches_configured": False
+    }
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    with pytest.raises(LiveOrderBlocked, match="egress"):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
+    assert transport.calls == []
