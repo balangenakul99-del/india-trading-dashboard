@@ -590,3 +590,27 @@ def test_reconciliation_does_not_guess_unknown_broker_status(tmp_path):
     assert result["reconciled"] == []
     assert result["manual_review"][0]["reason"].startswith("Unrecognized broker order status")
     assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+
+
+
+def test_buy_order_modification_rechecks_available_cash(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+            "filledshares": "0",
+        }],
+        trades=[],
+        rms={"availablecash": "100"},
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    with pytest.raises(LiveOrderBlocked, match="exceeds available cash"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=65, budget=1500, user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
