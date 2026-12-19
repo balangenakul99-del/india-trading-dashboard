@@ -385,6 +385,6 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         "are incomplete."
     )
     st.info(
-        "Paper-trading controls have been removed from this workspace. The old paper records "
-        "and backend modules are retained as legacy history; they are not the target execution path."
+        "Legacy simulation controls are removed from this workspace. Historical records are retained "
+        "for audit; this page is being rebuilt for live broker execution."
     )
