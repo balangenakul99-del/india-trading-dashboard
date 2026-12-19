@@ -77,6 +77,8 @@ def _build_account_api():
     mac = str(st.secrets.get("ANGEL_MAC_ADDRESS", "")).strip()
     if not mac:
         node = uuid.getnode()
+        if node & (1 << 40):
+            raise RuntimeError("Set ANGEL_MAC_ADDRESS in Streamlit secrets; this host did not expose a stable hardware MAC.")
         mac = ":".join(f"{(node >> shift) & 0xff:02x}" for shift in range(40, -1, -8))
     session = AngelOneSession(
         api_key=api_key, client_code=client_code, jwt_token=jwt,
