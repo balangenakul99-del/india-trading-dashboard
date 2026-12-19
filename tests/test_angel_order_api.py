@@ -338,7 +338,8 @@ def test_stoploss_requires_whole_lots_and_future_expiry():
     with pytest.raises(ValueError, match="whole number of contract lots"):
         build_nfo_stoploss_sell_order(
             contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
-            quantity=64,
+            quantity=64, reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
         )
     expired = dict(CONTRACT, expiry=(date.today() - timedelta(days=1)).strftime("%d%b%Y").upper())
     with pytest.raises(ValueError, match="Expired"):
