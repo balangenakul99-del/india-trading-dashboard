@@ -368,6 +368,14 @@ def test_cancel_requires_confirmation_and_known_open_order(tmp_path):
         coordinator.cancel_confirmed_order(intent_id=intent["id"])
     assert api.calls == 0
 
+    with pytest.raises(ValueError, match="whole number of contract lots"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=64, budget=1500, user_confirmed=True,
+        )
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+    assert api.calls == 0
+
     account.orders[0]["orderstatus"] = "complete"
     with pytest.raises(LiveOrderBlocked, match="status is complete"):
         coordinator.cancel_confirmed_order(
