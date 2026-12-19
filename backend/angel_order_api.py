@@ -19,6 +19,8 @@ from typing import Mapping
 from backend.zeroip_proxy import ZeroIPOrderTransport
 
 PLACE_ORDER_PATH = "/rest/secure/angelbroking/order/v1/placeOrder"
+MODIFY_ORDER_PATH = "/rest/secure/angelbroking/order/v1/modifyOrder"
+CANCEL_ORDER_PATH = "/rest/secure/angelbroking/order/v1/cancelOrder"
 
 
 class LiveOrderBlocked(RuntimeError):
@@ -171,12 +173,58 @@ class AngelOneOrderAPI:
             if live_enabled is None else bool(live_enabled)
         )
 
+    def _post_order_action(self, path: str, payload: dict) -> dict:
+        headers = self.session.headers()
+        try:
+            egress = self.transport.verify_egress_ipv6()
+        except Exception as exc:
+            raise LiveOrderBlocked("Static IPv6 egress verification failed; no order action was sent.") from exc
+        if (
+            not isinstance(egress, dict)
+            or egress.get("matches_configured") is not True
+            or str(egress.get("observed_ipv6", "")).strip() != self.session.client_public_ip
+        ):
+            raise LiveOrderBlocked(
+                "Observed Zero IP egress does not match the Angel One public-IP header; no order action was sent."
+            )
+        try:
+            response = self.transport.post_order(path, dict(payload), headers)
+        except Exception as exc:
+            raise OrderSubmissionUncertain(
+                "Angel One order action outcome is unknown. Reconcile the broker order book before retrying."
+            ) from exc
+        try:
+            body = json.loads(response.data.decode("utf-8"))
+        except (AttributeError, UnicodeDecodeError, ValueError) as exc:
+            raise OrderSubmissionUncertain(
+                "Angel One response could not be parsed. Reconcile the order book before retrying."
+            ) from exc
+        if int(getattr(response, "status", 0)) != 200:
+            raise OrderSubmissionUncertain(
+                f"Angel One returned HTTP {getattr(response, 'status', 'unknown')}; reconcile the order book."
+            )
+        if not isinstance(body, dict) or body.get("status") is not True:
+            message = body.get("message", "No broker detail returned.") if isinstance(body, dict) else "Unexpected broker response."
+            raise OrderRejected(f"Angel One rejected the order action: {str(message)[:240]}")
+        data = body.get("data") or {}
+        order_id = str(data.get("orderid", "")).strip()
+        if not order_id:
+            raise OrderSubmissionUncertain(
+                "Broker response did not include an order ID. Reconcile before retrying."
+            )
+        return {
+            "order_id": order_id,
+            "unique_order_id": str(data.get("uniqueorderid", "")).strip(),
+            "status": "SUBMITTED",
+            "message": str(body.get("message", "")),
+        }
+
     def place_limit_order(
-        self, *, contract: Mapping, side: str, price: float, budget: float | None = None,
-        quantity: int | None = None, product_type: str = "INTRADAY",
-        user_confirmed: bool = False,
+        self, *, contract: Mapping, side: str, price: float,
+        budget: float | None = None, quantity: int | None = None,
+        product_type: str = "INTRADAY", user_confirmed: bool = False,
     ) -> dict:
-        """Build and submit one confirmed LIMIT order; never retry ambiguous submissions."""
+        """Place one confirmed NFO LIMIT entry/exit; never retries."""
         if not self.live_enabled:
             raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
         if self.kill_switch.kill_switch_active():
@@ -185,47 +233,39 @@ class AngelOneOrderAPI:
             raise LiveOrderBlocked("Transaction-specific user confirmation is required.")
         payload = build_nfo_limit_order(
             contract=contract, side=side, price=price, budget=budget,
-            quantity=quantity, product_type=product_type,
+            product_type=product_type, quantity=quantity,
         )
-        headers = self.session.headers()
-        try:
-            egress = self.transport.verify_egress_ipv6()
-        except Exception as exc:
-            raise LiveOrderBlocked("Static IPv6 egress verification failed; no order was sent.") from exc
-        if (
-            not isinstance(egress, dict)
-            or egress.get("matches_configured") is not True
-            or str(egress.get("observed_ipv6", "")).strip() != self.session.client_public_ip
-        ):
-            raise LiveOrderBlocked(
-                "Observed Zero IP egress does not match the Angel One public-IP header; no order was sent."
-            )
-        try:
-            response = self.transport.post_order(
-                PLACE_ORDER_PATH, dict(payload), headers
-            )
-        except Exception as exc:
-            # A transport failure after POST may have reached the broker. Never retry here.
-            raise OrderSubmissionUncertain(
-                "Order submission outcome is unknown. Reconcile Angel One's order book before any retry."
-            ) from exc
-        try:
-            body = json.loads(response.data.decode("utf-8"))
-        except (AttributeError, UnicodeDecodeError, ValueError) as exc:
-            raise OrderSubmissionUncertain(
-                "Angel One response could not be parsed. Reconcile the order book before any retry."
-            ) from exc
-        if int(getattr(response, "status", 0)) != 200:
-            raise OrderSubmissionUncertain(
-                f"Angel One returned HTTP {getattr(response, 'status', 'unknown')}; reconcile the order book."
-            )
-        if not isinstance(body, dict) or body.get("status") is not True:
-            message = body.get("message", "No broker detail returned.") if isinstance(body, dict) else "Unexpected broker response."
-            raise OrderRejected(f"Angel One rejected the order: {str(message)[:240]}")
-        data = body.get("data") or {}
-        order_id = str(data.get("orderid", "")).strip()
-        if not order_id:
-            raise OrderSubmissionUncertain(
-                "Broker response did not include an order ID. Reconcile the order book before any retry."
-            )
-        return {"order_id": order_id, "status": "SUBMITTED", "message": str(body.get("message", ""))}
+        return self._post_order_action(PLACE_ORDER_PATH, payload)
+
+    def modify_limit_order(
+        self, *, order_id: str, contract: Mapping, side: str, price: float,
+        quantity: int, budget: float | None = None,
+        product_type: str = "INTRADAY", user_confirmed: bool = False,
+    ) -> dict:
+        """Modify an open/pending NFO LIMIT order after explicit confirmation."""
+        if not self.live_enabled:
+            raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
+        if self.kill_switch.kill_switch_active():
+            raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Transaction-specific modification confirmation is required.")
+        broker_id = str(order_id or "").strip()
+        if not broker_id:
+            raise ValueError("A broker order ID is required for modification.")
+        payload = build_nfo_limit_order(
+            contract=contract, side=side, price=price, budget=budget,
+            product_type=product_type, quantity=quantity,
+        )
+        payload["orderid"] = broker_id
+        return self._post_order_action(MODIFY_ORDER_PATH, payload)
+
+    def cancel_order(self, *, order_id: str, user_confirmed: bool = False) -> dict:
+        """Cancel an existing normal order; allowed even when the kill switch is ON."""
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Explicit confirmation is required to cancel this broker order.")
+        broker_id = str(order_id or "").strip()
+        if not broker_id:
+            raise ValueError("A broker order ID is required for cancellation.")
+        return self._post_order_action(
+            CANCEL_ORDER_PATH, {"variety": "NORMAL", "orderid": broker_id}
+        )
