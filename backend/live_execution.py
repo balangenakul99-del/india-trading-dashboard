@@ -188,8 +188,15 @@ class LiveExecutionCoordinator:
                 target = "CANCELLED"
             elif status_text == "rejected":
                 target = "REJECTED"
-            else:
+            elif status_text in {"open", "pending", "trigger pending", "put order req received"}:
                 target = "ACKNOWLEDGED"
+            else:
+                manual_review.append({
+                    "intent_id": intent["id"],
+                    "order_id": order_id,
+                    "reason": f"Unrecognized broker order status: {status_text or 'missing'}.",
+                })
+                continue
 
             current = intent["state"]
             if current in {"SUBMITTING", "UNKNOWN"}:
