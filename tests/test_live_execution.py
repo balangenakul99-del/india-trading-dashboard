@@ -615,3 +615,28 @@ def test_buy_order_modification_rechecks_available_cash(tmp_path):
 
     assert api.calls == 0
     assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+
+
+
+def test_sell_exit_remains_available_after_new_entry_cutoff(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(
+        tmp_path, api, account_api=account,
+        entry_window_verifier=lambda _now: False,
+        session_verifier=lambda _now: True,
+    )
+    result = coordinator.submit_confirmed_limit_sell(
+        idempotency_key="late-session-exit",
+        contract=CONTRACT,
+        price=12.0,
+        quantity=65,
+        user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-1"
+    assert api.calls == 1
