@@ -279,3 +279,26 @@ def test_modify_requires_live_gate_and_uses_verified_contract_fields():
     assert payload["orderid"] == "ANGEL-MODIFY-1"
     assert payload["quantity"] == "65"
     assert payload["price"] == "10.05"
+
+
+
+def test_static_ipv6_comparison_accepts_equivalent_compressed_forms():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-IPV6-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    angel_session = session()
+    angel_session.client_public_ip = "2001:0db8:0000:0000:0000:0000:0000:0001"
+    api = AngelOneOrderAPI(
+        session=angel_session, transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    result = api.place_limit_order(
+        contract=CONTRACT, side="BUY", price=10.0,
+        budget=1500, user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-IPV6-1"
