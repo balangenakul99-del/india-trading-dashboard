@@ -130,6 +130,7 @@ class ExchangeCandleAggregator:
 
         rows = []
         previous_cumulative = None
+        previous_start = None
         for start in sorted(buckets):
             items = sorted(buckets[start], key=lambda item: (item["timestamp_ms"], item["sequence_number"]))
             prices = [item["ltp"] for item in items]
@@ -138,12 +139,17 @@ class ExchangeCandleAggregator:
             current_cumulative = cumulative[-1] if cumulative else None
             volume = 0
             if current_cumulative is not None:
-                if previous_cumulative is not None and current_cumulative >= previous_cumulative:
+                # A cumulative daily-volume delta is attributable to this bar
+                # only when the immediately preceding interval was observed.
+                # After a gap, reset the baseline instead of assigning several
+                # missing intervals' volume to one candle.
+                contiguous = previous_start is not None and start - previous_start == self.interval
+                if contiguous and previous_cumulative is not None and current_cumulative >= previous_cumulative:
                     volume = current_cumulative - previous_cumulative
-                else:
-                    # First observed interval or exchange volume counter reset.
-                    volume = 0
                 previous_cumulative = current_cumulative
+            else:
+                previous_cumulative = None
+            previous_start = start
             rows.append((start, prices[0], max(prices), min(prices), prices[-1], volume))
 
         if not rows:
