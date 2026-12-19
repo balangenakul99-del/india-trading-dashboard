@@ -25,7 +25,11 @@ def test_accepts_fresh_contiguous_completed_exchange_candles():
 def test_rejects_gap_in_exchange_candle_history():
     now = datetime(2026, 12, 21, 12, 0, 10, tzinfo=IST)
     frame = candle_frame(datetime(2026, 12, 21, 9, 5, tzinfo=IST))
-    frame.index = frame.index.where(frame.index < frame.index[-1], frame.index + timedelta(minutes=5))
+    shifted = list(frame.index)
+    for i in range(20, len(shifted)):
+        shifted[i] = shifted[i] + timedelta(minutes=5)
+    frame.index = pd.DatetimeIndex(shifted)
+    now = datetime(2026, 12, 21, 12, 5, 10, tzinfo=IST)
     assert not _verified_exchange_candles(frame, now=now)
 
 
