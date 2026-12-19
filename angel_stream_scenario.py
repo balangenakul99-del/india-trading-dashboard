@@ -123,7 +123,8 @@ def render_angel_stream_fno_research(load_data):
                 proposal = None
                 if str(result.get("decision", "")).startswith("BUY ") and isinstance(selected, dict):
                     contract = verified_contract_from_master(
-                        master, selected["Option"], now=now
+                        master, selected["Option"], now=now,
+                        master_loaded_at=st.session_state.get("angel_master_loaded_at"),
                     )
                     if str(selected.get("Token")) != contract["token"]:
                         raise ValueError("Research candidate token does not match the Angel One master.")
