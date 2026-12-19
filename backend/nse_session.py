@@ -25,7 +25,7 @@ def is_verified_fno_session(value):
         return False
     if local.weekday() >= 5 or local.date() in FNO_HOLIDAYS:
         return False
-    return time(9, 15) <= local.time().replace(tzinfo=None) <= time(15, 30)
+    return time(9, 15) <= local.time().replace(tzinfo=None) < time(15, 30)
 
 
 
