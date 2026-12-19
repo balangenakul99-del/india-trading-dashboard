@@ -44,7 +44,7 @@ class FakeOrderAPI:
         return self.result
 
 
-def make_coordinator(tmp_path, api, account_api=None, session_verifier=None):
+def make_coordinator(tmp_path, api, account_api=None, session_verifier=None, entry_window_verifier=None):
     fresh_stamp = datetime.now().astimezone().isoformat()
     CONTRACT["master_loaded_at"] = fresh_stamp
     CONTRACT["master_verified_at"] = fresh_stamp
@@ -55,6 +55,7 @@ def make_coordinator(tmp_path, api, account_api=None, session_verifier=None):
     return LiveExecutionCoordinator(
         ledger=ledger, order_api=api, account_api=account_api,
         session_verifier=session_verifier or (lambda _now: True),
+        entry_window_verifier=entry_window_verifier or (lambda _now: True),
     ), ledger
 
 
@@ -257,10 +258,10 @@ def test_unverified_exchange_session_blocks_before_account_or_order_calls(tmp_pa
     account = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
     coordinator, ledger = make_coordinator(
         tmp_path, api, account_api=account,
-        session_verifier=lambda _now: False,
+        entry_window_verifier=lambda _now: False,
     )
 
-    with pytest.raises(LiveOrderBlocked, match="NSE F&O regular session"):
+    with pytest.raises(LiveOrderBlocked, match="NSE F&O new-entry window"):
         coordinator.submit_confirmed_limit_buy(
             idempotency_key="closed-session", contract=CONTRACT,
             price=10.00, budget=1500, user_confirmed=True,
