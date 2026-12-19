@@ -437,8 +437,8 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     else:
         st.info("Waiting for exchange-timestamped index and option ticks.")
 
-    # Display-only exchange-time candles. These are deliberately not passed into
-    # the paper strategy until session/calendar and full signal validation exist.
+    # Display-only exchange-time candles. They are not passed into a live strategy
+    # until session/calendar and full signal validation exist.
     index_token = INDEX_TOKENS[underlying]
     history = manager.tick_history(1, index_token)
     candle_builder = ExchangeCandleAggregator()
@@ -471,12 +471,44 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     from backend.nse_session import is_verified_fno_session
     exchange_session_ok = is_verified_fno_session(datetime.now(IST))
     static_ip_ok = bool(st.session_state.get("zeroip_egress_verified", False))
+    account_snapshot = st.session_state.get("angel_account_snapshot")
+    account_fresh = False
+    account_flat = False
+    no_pending_orders = False
+    cash_ready = False
+    if account_snapshot:
+        try:
+            account_age = (
+                datetime.now(IST)
+                - datetime.fromisoformat(account_snapshot["captured_at"]).astimezone(IST)
+            ).total_seconds()
+            account_fresh = -2 <= account_age <= 30
+            open_positions = [
+                row for row in account_snapshot["positions"]
+                if str(row.get("exchange", "")).upper() == "NFO"
+                and float(row.get("netqty") or 0) != 0
+            ]
+            terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
+            pending_orders = [
+                row for row in account_snapshot["orders"]
+                if str(row.get("exchange", "")).upper() == "NFO"
+                and str(row.get("orderstatus") or row.get("status") or "").lower() not in terminal
+            ]
+            account_flat = not open_positions
+            no_pending_orders = not pending_orders
+            cash_ready = float(account_snapshot["rms"]["availablecash"]) >= 1000
+        except Exception:
+            account_fresh = account_flat = no_pending_orders = cash_ready = False
     readiness = [
         ("Angel One authenticated session", session_ok),
         ("Angel One WebSocket connected", stream_ok),
         ("Selected option contract found in Angel One master", bool(token and selected_symbol)),
         ("NSE F&O regular session and supported holiday calendar", exchange_session_ok),
         ("Zero IP static IPv6 diagnostic passed this session", static_ip_ok),
+        ("Fresh Angel One order/position/RMS snapshot", account_fresh),
+        ("No existing NFO position", account_flat),
+        ("No pending NFO broker order", no_pending_orders),
+        ("Available Angel One cash at least ₹1,000", cash_ready),
     ]
     for label, passed in readiness:
         st.write(("✓ " if passed else "○ ") + label)
