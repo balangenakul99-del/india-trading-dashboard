@@ -12,7 +12,8 @@ from backend.fno_engine import evaluate_fno_setup
 from backend.option_selection import black_scholes_price as _bs_price
 from angel_stream_scenario import render_angel_stream_fno_research
 from backend.contract_specs import lookup_index_option_spec
-from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order, get_nse_lot_sizes
+from backend.nse_session import is_verified_fno_session
+from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_nse_lot_sizes
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -204,42 +205,6 @@ def _expiry_years(expiry):
 
 
 
-@st.fragment(run_every="30s")
-def _render_megabull_order_monitor(api_key):
-    """Continuously reconcile read-only order/position state while this page is open."""
-    with st.expander("Paper order & position monitor · auto-refresh", expanded=False):
-        st.caption("Read-only MegaBull reconciliation every 30 seconds while this workspace is open. No order is placed, modified or cancelled by this monitor.")
-        try:
-            with st.spinner("Refreshing MegaBull paper account…"):
-                snapshot = {
-                    "orders": get_my_orders(api_key),
-                    "positions": get_my_positions(api_key),
-                    "checked_at": datetime.now(IST).strftime("%d-%b-%Y %H:%M:%S IST"),
-                }
-            st.session_state["megabull_reconciliation"] = snapshot
-            st.session_state.pop("megabull_reconciliation_error", None)
-        except Exception as reconcile_exc:
-            st.session_state["megabull_reconciliation_error"] = str(reconcile_exc)
-        if st.session_state.get("megabull_reconciliation_error"):
-            st.warning("Latest reconciliation failed: " + st.session_state["megabull_reconciliation_error"])
-        reconciliation = st.session_state.get("megabull_reconciliation")
-        if reconciliation:
-            st.caption(f"Last successful reconciliation: {reconciliation['checked_at']}")
-            st.markdown("**Order-book response**")
-            st.json(reconciliation["orders"])
-            st.markdown("**Position response**")
-            st.json(reconciliation["positions"])
-            st.warning("Order acceptance is not proof of a fill. Unattended execution remains disabled until the exact filled-quantity, average-fill-price, pending, rejected and open-position fields are verified.")
-        else:
-            st.info("No successful reconciliation snapshot is available yet.")
-
-
-def _inside_regular_market_window():
-    """Conservative NSE cash/F&O session window; exchange holidays are not verified."""
-    now = datetime.now(IST)
-    return now.weekday() < 5 and time(9, 15) <= now.time().replace(tzinfo=None) <= time(15, 30)
-
-
 @st.fragment(run_every="5s")
 def _render_selected_trade_live_chart(api_key, underlying_label, index_token, option_token, option_label,
                                        technical, research_bias, horizon_bars, selected):
@@ -334,9 +299,9 @@ def _render_selected_trade_live_chart(api_key, underlying_label, index_token, op
 
 def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read,
                       instrument_master=None, full_quotes=None):
-    st.subheader("AI Scenario Lab — MegaBull Live Option Data")
-    st.caption("MegaBull option LTPs + Yahoo historical candles + Market Research → 1,000 simulated paths → budget-aware CE/PE ranking")
-    st.warning("PAPER MODE ONLY. Market data uses MegaBull GET endpoints. The only order action is an explicitly clicked one-lot virtual LIMIT-order test; no real broker or live-money order endpoint is used. Simulated option ranges use Black–Scholes with constant implied volatility and are not guaranteed forecasts or fills.")
+    st.subheader("AI Scenario Lab — Live F&O Research")
+    st.caption("MegaBull option snapshots + historical candles + Market Research → 1,000 scenario paths → budget-aware CE/PE research ranking")
+    st.warning("RESEARCH ONLY · No order is submitted from this lab. Live execution is being developed in the Angel One workspace.")
 
     render_angel_stream_fno_research(load_data)
 
@@ -356,52 +321,11 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         st.caption("Only GET requests are used. Check that your API key is current and that the MegaBull instrument CSV is available.")
         return
 
-    with st.expander("MegaBull Auto Paper Trading — account readiness", expanded=True):
-        st.caption("Read-only checks only: account profile, paper order book and paper positions. This check never places, modifies or cancels orders.")
-        if st.button("Check MegaBull paper-trading access", key="check_megabull_paper_access"):
-            with st.spinner("Checking MegaBull account permissions…"):
-                st.session_state["megabull_readiness"] = get_paper_trading_readiness(api_key)
-        readiness = st.session_state.get("megabull_readiness")
-        if readiness:
-            for label, title in [("account", "Account profile"), ("orders", "Paper order book"), ("positions", "Paper positions")]:
-                check = readiness.get(label, {})
-                if check.get("ok"):
-                    payload = check.get("payload")
-                    if isinstance(payload, dict):
-                        nested = payload.get("data", payload)
-                        if isinstance(nested, dict):
-                            safe = {}
-                            for key, value in nested.items():
-                                k = str(key).lower()
-                                if any(term in k for term in ("premium", "expiry", "virtual", "balance", "plan", "status", "subscription")):
-                                    if isinstance(value, (str, int, float, bool)) or value is None:
-                                        safe[str(key)] = value
-                            st.success(f"{title}: accessible")
-                            if safe:
-                                st.json(safe)
-                        else:
-                            st.success(f"{title}: accessible")
-                    elif isinstance(payload, list):
-                        st.success(f"{title}: accessible — {len(payload)} records returned")
-                    else:
-                        st.success(f"{title}: accessible")
-                else:
-                    st.error(f"{title}: unavailable — {check.get('error', 'Unknown API error')}")
-            all_ok = all(readiness.get(k, {}).get("ok") for k in ("account", "orders", "positions"))
-            if all_ok:
-                st.info("The three read-only API routes are accessible. This does not yet verify option-order acceptance, fill behaviour, or plan limits.")
-            else:
-                st.warning("Automatic paper execution remains disabled until the relevant MegaBull API permissions are confirmed.")
-        else:
-            st.info("Run the read-only check first. The result will tell us whether your current MegaBull account can access its order and position APIs.")
-
-    _render_megabull_order_monitor(api_key)
-
     c1, c2, c3 = st.columns(3)
     with c1:
         underlying = st.selectbox("Underlying", ["NIFTY", "BANKNIFTY"], key="scenario_underlying")
     with c2:
-        budget = st.number_input("Maximum option-buying budget (₹)", 100.0, 1500.0, 1500.0, 50.0, key="scenario_budget")
+        budget = st.number_input("Maximum option-buying budget (₹)", 1000.0, 2000.0, 1500.0, 50.0, key="scenario_budget")
     with c3:
         deploy_pct = st.slider("Maximum budget to deploy (%)", 10, 90, 90, 5, key="scenario_deploy_pct")
 
@@ -421,7 +345,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     with c6:
         strike_scan = st.selectbox("Strike search width", [21, 41, 61], index=2,
             format_func=lambda n: f"{n} strikes (wide search)", key="scenario_strike_scan")
-    st.caption("Contract tokens, strikes, expiry, lot size and tick size must be present in the MegaBull instrument master. Missing contract specifications are rejected; no guessed lot-size or tick-size fallback is used. The personal paper budget is capped at ₹1,500 with at most 90% deployment.")
+    st.caption("Contract tokens, strikes, expiry, lot size and tick size must be present in the MegaBull instrument master. Missing contract specifications are rejected; no guessed lot-size or tick-size fallback is used. The research budget is constrained to ₹1,000–₹2,000 with at most 90% deployment.")
 
     if st.button("Fetch live CE/PE prices & generate 1,000 outcomes", type="primary", key="run_scenario_lab"):
         st.session_state.pop("scenario_result", None)
@@ -662,7 +586,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
     st.caption(f"Bounded research bias: {meta['research_bias']:+.3f}. Headlines are not treated as causal price signals.")
     st.markdown("#### 4 · Central F&O engine verdict")
     if result.get("engine_decision") == "NO_TRADE":
-        st.warning("NO TRADE · Paper entry is locked until every data-quality and account-state gate passes.")
+        st.warning("NO TRADE · No candidate passes the current research data-quality and risk gates.")
     else:
         st.success(f"F&O engine assessment: {result.get('engine_decision')}")
     for engine_reason in result.get("engine_reasons", []):
@@ -695,7 +619,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         if result.get("engine_decision") == "NO_TRADE":
             st.warning("RESEARCH-RANKED CANDIDATE — NO TRADE. " + "; ".join(result.get("engine_reasons", [])[:4]))
         else:
-            st.success(f"Selected paper candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
+            st.success(f"Research-ranked candidate: {selected['Option']} • {selected['Profit probability']*100:.1f}% simulated profitable-close probability")
         st.title(selected["Option"])
         a, b, c, d = st.columns(4)
         a.metric("Current option LTP", f"₹{selected['Entry LTP']:.2f}")
@@ -708,7 +632,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
         g.metric("Premium outlay", f"₹{selected['Capital required']:,.2f}")
         h.metric("Budget remaining", f"₹{result['budget']-selected['Capital required']:,.2f}")
         st.caption(f"Expiry {selected['Expiry']} • Implied volatility {selected['Implied volatility']*100:.1f}% • API fetch time {selected['Quote time']} IST • Horizon {result['horizon']*5} minutes")
-        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; actual IV, bid/ask spread, liquidity, slippage and charges can materially change outcomes. Suggested limit is an LTP-based paper reference, not an ask price or guaranteed fill.")
+        st.warning("Expected high is the 10th–90th percentile of each path's maximum option premium. Expected close is the 10th–90th percentile at the horizon. IV is held constant; actual IV, bid/ask spread, liquidity, slippage and charges can materially change outcomes. Suggested limit is an LTP-based research estimate, not an ask price or guaranteed fill.")
 
         _render_selected_trade_live_chart(
             api_key, result["underlying"], result["spot_quote"]["instrumentToken"],
@@ -717,47 +641,14 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
             result["horizon"], selected
         )
 
-        st.markdown("#### Market session and paper-order safety")
-        market_window = _inside_regular_market_window()
-        now_ist = datetime.now(IST)
-        if market_window:
-            st.success(f"Within regular NSE session window · {now_ist.strftime('%d-%b-%Y %H:%M:%S')} IST")
-            st.caption("Weekday/time window only; exchange holidays and special sessions are not independently checked.")
+        st.markdown("#### Live execution hand-off")
+        exchange_session = is_verified_fno_session(datetime.now(IST))
+        if exchange_session:
+            st.success("Within the configured NSE F&O regular session.")
         else:
-            st.warning(f"Outside regular NSE session window · {now_ist.strftime('%d-%b-%Y %H:%M:%S')} IST. Paper order submission is blocked here.")
-        st.markdown("#### MegaBull order-acceptance test")
-        st.caption("A one-lot virtual LIMIT test is available only after the central F&O engine authorises the setup and the account/feed safety checks pass. It never places a real broker order.")
-        readiness_now = st.session_state.get("megabull_readiness", {})
-        ready_now = all(readiness_now.get(k, {}).get("ok") for k in ("account", "orders", "positions"))
-        test_order_key = f"megabull_order_test_{selected['Token']}"
-        if result.get("engine_decision") not in ("BUY_CE", "BUY_PE"):
-            st.warning("Paper order submission is locked: the central engine currently returns NO TRADE because exchange-time freshness and a verified open-position snapshot are not available.")
-        elif not ready_now:
-            st.warning("Run the three read-only readiness checks successfully before testing order acceptance.")
-        elif st.button("Submit one-lot BUY limit paper test", key="submit_megabull_paper_test", disabled=(not market_window) or result.get("engine_decision") not in ("BUY_CE", "BUY_PE") or bool(st.session_state.get(test_order_key)) or bool(st.session_state.get("megabull_order_submission_uncertain"))):
-            try:
-                with st.spinner("Submitting one virtual-money LIMIT order…"):
-                    live_positions = get_my_positions(api_key)
-                    # A non-empty positions response blocks this test; never add to an
-                    # existing position while validating the endpoint.
-                    pos_data = live_positions.get("data", live_positions) if isinstance(live_positions, dict) else live_positions
-                    if isinstance(pos_data, dict):
-                        pos_data = pos_data.get("content", pos_data.get("positions", []))
-                    if isinstance(pos_data, list) and len(pos_data) > 0:
-                        raise RuntimeError("A paper position already exists. This acceptance test is blocked to avoid adding exposure.")
-                    order_result = place_paper_limit_order(
-                        api_key, selected["Token"], int(selected["Lot size"]),
-                        float(selected["Suggested limit"])
-                    )
-                st.session_state[test_order_key] = order_result
-                st.success("MegaBull accepted the HTTP request. Check the returned order status below; acceptance is not proof of a fill.")
-            except Exception as order_exc:
-                if "timed out" in str(order_exc).lower() or "before trying again" in str(order_exc).lower():
-                    st.session_state["megabull_order_submission_uncertain"] = True
-                st.error(str(order_exc))
-        if st.session_state.get(test_order_key):
-            st.json(st.session_state[test_order_key]["response"])
-            st.caption("If the response is unclear or the request timed out, inspect MegaBull's order book before attempting another submission. No automatic retry is performed.")
-    st.download_button("Download option candidate ranking", options.to_csv(index=False),
-        "india_trading_option_candidates.csv", "text/csv")
-    st.caption("Yahoo provides historical 5-minute candles; MegaBull supplies current index and option LTP snapshots. The guarded one-lot test is the only order submission in this page; it is a virtual-money LIMIT BUY and is never retried automatically. No order modification or cancellation is automated.")
+            st.warning("NSE F&O session is not verified for this date/time. The live execution workspace will block new entries.")
+        st.caption(
+            "This lab produces research candidates and scenario ranges only. It does not create, "
+            "submit or manage an order. Any future real-money order must pass the Angel One "
+            "execution workspace's broker, static-IP, account, contract, price and risk checks."
+        )
