@@ -60,6 +60,6 @@ def test_rejects_malformed_ohlc_relationships():
 
 
 def test_rejects_unaligned_five_minute_bar_timestamps():
-    now = datetime(2026, 12, 21, 12, 0, 10, tzinfo=IST)
+    now = datetime(2026, 12, 21, 12, 1, 10, tzinfo=IST)
     frame = candle_frame(datetime(2026, 12, 21, 9, 6, tzinfo=IST))
     assert not _verified_exchange_candles(frame, now=now)
