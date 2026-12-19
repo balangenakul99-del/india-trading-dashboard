@@ -84,6 +84,7 @@ If these optional values are not supplied, the local runtime attempts to discove
 - Static IPv6 egress must match the configured Angel One public-IP header.
 - Account snapshots must be timezone-aware and fresh.
 - The emergency kill switch blocks new entries and modifications. Explicit cancellation remains available as a risk-reducing action.
+- New entries stop at 15:15 IST; risk-reducing exits remain available during the verified regular session.
 - Unsupported exchange-calendar years and special sessions fail closed.
 
 This software is not financial advice. F&O trading involves substantial risk and losses can exceed the amount expected from a simple premium-only estimate. Review broker charges, taxes, liquidity, slippage and regulatory requirements before enabling any live execution.
