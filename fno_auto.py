@@ -186,8 +186,18 @@ def _connect_broker(angel_login):
 
 def _load_option_master(master_loader):
     cached = st.session_state.get("auto_fno_master")
-    if cached is not None and not cached.empty:
-        return cached
+    loaded_at = st.session_state.get("angel_master_loaded_at")
+    if cached is not None and not cached.empty and loaded_at:
+        try:
+            age = (
+                datetime.now(IST)
+                - datetime.fromisoformat(loaded_at).astimezone(IST)
+            ).total_seconds()
+            if -2 <= age <= 24 * 60 * 60:
+                return cached
+        except (TypeError, ValueError):
+            pass
+    st.session_state.pop("auto_fno_master", None)
     raw = master_loader()
     required = {"name", "instrumenttype", "exch_seg", "symbol", "token",
                 "expiry", "strike", "lotsize", "tick_size"}
@@ -207,6 +217,7 @@ def _load_option_master(master_loader):
         raise ValueError("No unexpired NIFTY/BANKNIFTY index options were found.")
     st.session_state["auto_fno_master"] = frame
     st.session_state["angel_master_df"] = frame
+    st.session_state["angel_master_loaded_at"] = datetime.now(IST).isoformat()
     return frame
 
 
