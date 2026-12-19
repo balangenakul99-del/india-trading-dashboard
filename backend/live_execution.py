@@ -438,6 +438,16 @@ class LiveExecutionCoordinator:
             if not isfinite(net_quantity) or net_quantity < quantity - filled:
                 raise LiveOrderBlocked("Modified SELL quantity exceeds the remaining verified long position.")
 
+        # Validate the complete modified order locally before marking its
+        # broker outcome unknown or sending a network request.
+        build_nfo_limit_order(
+            contract=contract,
+            side=intent["side"],
+            price=price,
+            budget=budget,
+            quantity=quantity,
+            product_type=product_type,
+        )
         self.ledger.record_broker_observation(
             snapshot_type="orders",
             source_timestamp=datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
