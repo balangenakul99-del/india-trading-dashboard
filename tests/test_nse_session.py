@@ -1,7 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from backend.nse_session import is_verified_fno_session
+from backend.nse_session import is_verified_fno_entry_window, is_verified_fno_session
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -28,3 +28,10 @@ def test_outside_regular_hours_is_blocked():
 
 def test_naive_datetime_is_not_verified():
     assert not is_verified_fno_session(datetime(2026, 12, 21, 10, 0))
+
+
+
+def test_new_entry_window_closes_at_1515_ist():
+    assert is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 14, 59, tzinfo=IST))
+    assert not is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 15, tzinfo=IST))
+    assert not is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 29, tzinfo=IST))
