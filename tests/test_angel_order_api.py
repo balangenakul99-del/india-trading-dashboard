@@ -1,5 +1,5 @@
 from types import SimpleNamespace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 
 import pytest
@@ -313,7 +313,8 @@ def test_static_ipv6_comparison_accepts_equivalent_compressed_forms():
 def test_builds_nfo_broker_stoploss_sell_limit():
     payload = build_nfo_stoploss_sell_order(
         contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
-        quantity=65,
+        quantity=65, reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
     )
     assert payload["variety"] == "STOPLOSS"
     assert payload["ordertype"] == "STOPLOSS_LIMIT"
@@ -328,7 +329,8 @@ def test_stoploss_rejects_wrong_price_relationship_or_tick(trigger, limit):
     with pytest.raises(ValueError):
         build_nfo_stoploss_sell_order(
             contract=CONTRACT, trigger_price=trigger, limit_price=limit,
-            quantity=65,
+            quantity=65, reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
         )
 
 
@@ -342,7 +344,8 @@ def test_stoploss_requires_whole_lots_and_future_expiry():
     with pytest.raises(ValueError, match="Expired"):
         build_nfo_stoploss_sell_order(
             contract=expired, trigger_price=9.50, limit_price=9.40,
-            quantity=65,
+            quantity=65, reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
         )
 
 
@@ -361,7 +364,9 @@ def test_places_stoploss_limit_through_broker_stoploss_variety():
     )
     result = api.place_stoploss_limit_order(
         contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
-        quantity=65, user_confirmed=True,
+        quantity=65, reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
+        user_confirmed=True,
     )
     assert result["order_id"] == "ANGEL-SL-1"
     assert transport.calls[0][1]["variety"] == "STOPLOSS"
@@ -401,3 +406,22 @@ def test_stoploss_requires_live_gate_kill_switch_off_and_confirmation():
     with pytest.raises(LiveOrderBlocked, match="confirmation"):
         api.place_stoploss_limit_order(**args)
     assert transport.calls == []
+
+
+
+def test_stoploss_rejects_stale_reference_quote():
+    with pytest.raises(ValueError, match="stale"):
+        build_nfo_stoploss_sell_order(
+            contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+            quantity=65, reference_ltp=10.00,
+            reference_quote_at=(datetime.now().astimezone() - timedelta(seconds=11)).isoformat(),
+        )
+
+
+def test_stoploss_rejects_trigger_at_or_above_reference_ltp():
+    with pytest.raises(ValueError, match="limit < trigger <"):
+        build_nfo_stoploss_sell_order(
+            contract=CONTRACT, trigger_price=10.00, limit_price=9.40,
+            quantity=65, reference_ltp=10.00,
+            reference_quote_at=datetime.now().astimezone().isoformat(),
+        )
