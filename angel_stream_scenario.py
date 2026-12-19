@@ -1,4 +1,5 @@
 """Angel One stream-backed F&O research panel; never submits orders."""
+import math
 from __future__ import annotations
 
 from datetime import datetime
@@ -57,7 +58,7 @@ def render_angel_stream_fno_research(load_data):
             key="angel_scenario_horizon",
         )
         budget = st.number_input(
-            "Maximum premium budget (₹)", min_value=100.0, max_value=1500.0,
+            "Maximum premium budget (₹)", min_value=1000.0, max_value=2000.0,
             value=1500.0, step=50.0, key="angel_scenario_budget",
         )
         deploy = st.slider(
@@ -81,7 +82,9 @@ def render_angel_stream_fno_research(load_data):
                 if not account_snapshot:
                     raise ValueError("Refresh the read-only Angel One account snapshot before analysing entries.")
                 snapshot_time = datetime.fromisoformat(account_snapshot["captured_at"])
-                if snapshot_time.tzinfo is None or (now - snapshot_time.astimezone(IST)).total_seconds() > 30:
+                snapshot_age = (now - snapshot_time.astimezone(IST)).total_seconds() if snapshot_time.tzinfo else float("inf")
+                if snapshot_age < -2 or snapshot_age > 30:
+                    raise ValueError("Angel One account snapshot is stale or from the future. Refresh order book, positions and RMS.")
                     raise ValueError("Angel One account snapshot is stale. Refresh order book, positions and RMS.")
                 positions = account_snapshot.get("positions")
                 orders = account_snapshot.get("orders")
@@ -136,7 +139,8 @@ def render_angel_stream_fno_research(load_data):
                     "rejected": rejected,
                     "underlying": underlying,
                     "expiry": str(expiry),
-                    "analysed_at": now.isoformat(),\n                    "account_snapshot_at": account_snapshot["captured_at"],
+                    "analysed_at": now.isoformat(),
+                    "account_snapshot_at": account_snapshot["captured_at"],
                     "budget": float(budget),
                     "deployment_pct": int(deploy),
                     "horizon_bars": int(horizon),
