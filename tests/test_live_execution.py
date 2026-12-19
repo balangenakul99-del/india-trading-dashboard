@@ -521,3 +521,30 @@ def test_live_entry_requires_fresh_angel_master_contract(tmp_path, field, value,
 
     assert api.calls == 0
     assert ledger.unresolved_orders() == []
+
+
+
+def test_sell_exit_does_not_depend_on_fresh_entry_signal(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    contract = dict(CONTRACT)
+    contract["master_verified_at"] = (
+        datetime.now().astimezone() - timedelta(minutes=5)
+    ).isoformat()
+
+    result = coordinator.submit_confirmed_limit_sell(
+        idempotency_key="exit-after-old-signal",
+        contract=contract,
+        price=12.0,
+        quantity=65,
+        user_confirmed=True,
+    )
+
+    assert result["order_id"] == "ANGEL-1"
+    assert api.calls == 1
