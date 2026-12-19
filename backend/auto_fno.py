@@ -657,7 +657,7 @@ def run_auto_paper_cycle(
     status = process_option_bar(
         str(underlying).upper(), candles, master, quote_fetcher,
         api_key, client_code, jwt,
-        underlying_timestamp_verified=verified_candles,
+        underlying_timestamp_verified=bool(verified_candles and stream_connected),
         trading_session_verified=session_verified,
         selected_contract_token=selected_contract_token,
         now=now,
