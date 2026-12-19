@@ -187,7 +187,7 @@ def test_reconcile_updates_fill_from_verified_order_and_trade_books(tmp_path):
 
     assert result["reconciled"][0]["state"] == "FILLED"
     assert result["positions_count"] == 1
-    assert result["rms_available_cash"] == "1500"
+    assert result["rms_available_cash"] == pytest.approx(1500.0)
     assert ledger.latest_verified_observation("orders")["payload"][0]["orderid"] == "ANGEL-1"
 
 
