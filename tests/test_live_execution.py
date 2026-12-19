@@ -823,3 +823,17 @@ def test_coordinator_can_attach_stoploss_with_entry_kill_switch_active(tmp_path)
     assert result["order_id"] == "ANGEL-1"
     assert api.calls == 1
     assert ledger.kill_switch_active()
+
+
+
+def test_local_stop_validation_failure_is_rejected_not_marked_unknown(tmp_path):
+    api = FakeOrderAPI(error=ValueError("reference quote became stale"))
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    with pytest.raises(ValueError, match="reference quote became stale"):
+        coordinator.submit_confirmed_limit_buy(
+            idempotency_key="local-validation-failure",
+            contract=CONTRACT, price=10.00, budget=1500,
+            user_confirmed=True,
+        )
+    assert ledger.unresolved_orders() == []
+    assert ledger.events(1)[-1]["to_state"] == "REJECTED"
