@@ -162,9 +162,11 @@ def build_nfo_stoploss_sell_order(
     trigger_price: float,
     limit_price: float,
     quantity: int,
+    reference_ltp: float,
+    reference_quote_at: str,
     product_type: str = "INTRADAY",
 ) -> dict:
-    """Build a broker-hosted NFO SELL stop-loss-limit order for a verified long."""
+    """Build a broker-hosted NFO SELL stop-loss-limit order from a fresh quote."""
     if not isinstance(contract, Mapping):
         raise TypeError("A verified contract mapping is required.")
     symbol = str(contract.get("symbol", "")).strip().upper()
@@ -178,8 +180,10 @@ def build_nfo_stoploss_sell_order(
         tick = float(contract.get("tick_size"))
         trigger = float(trigger_price)
         limit = float(limit_price)
+        reference = float(reference_ltp)
+        quote_stamp = datetime.fromisoformat(str(reference_quote_at))
     except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Stop-loss contract, expiry, lot, tick and prices must be valid.") from exc
+        raise ValueError("Stop-loss contract, expiry, lot, tick, quote and prices must be valid.") from exc
     if not symbol.startswith(("NIFTY", "BANKNIFTY")) or not symbol.endswith(("CE", "PE")) or not token.isdigit():
         raise ValueError("Only verified NIFTY/BANKNIFTY NFO index-option contracts are supported.")
     if expiry_date < datetime.now(ZoneInfo("Asia/Kolkata")).date():
@@ -188,10 +192,15 @@ def build_nfo_stoploss_sell_order(
         raise ValueError("Contract lot size is invalid.")
     if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0 or quantity % int(lot_size):
         raise ValueError("Stop-loss quantity must be a positive whole number of contract lots.")
-    if not math.isfinite(tick) or tick <= 0 or not math.isfinite(trigger) or not math.isfinite(limit) or trigger <= 0 or limit <= 0:
-        raise ValueError("Stop-loss trigger and limit prices must be positive and finite.")
-    if trigger <= limit:
-        raise ValueError("For a SELL stop-loss-limit, trigger price must be above the limit price.")
+    if not math.isfinite(tick) or tick <= 0 or not all(math.isfinite(v) and v > 0 for v in (trigger, limit, reference)):
+        raise ValueError("Stop-loss trigger, limit and reference quote must be positive and finite.")
+    if quote_stamp.tzinfo is None:
+        raise ValueError("Stop-loss reference quote timestamp must include a timezone.")
+    quote_age = (datetime.now(ZoneInfo("Asia/Kolkata")) - quote_stamp.astimezone(ZoneInfo("Asia/Kolkata"))).total_seconds()
+    if quote_age < -2 or quote_age > 10:
+        raise ValueError("Stop-loss reference quote is stale or from the future.")
+    if not limit < trigger < reference:
+        raise ValueError("SELL stop-loss requires limit < trigger < the fresh option LTP.")
     if abs(trigger / tick - round(trigger / tick)) > 1e-7 or abs(limit / tick - round(limit / tick)) > 1e-7:
         raise ValueError("Stop-loss trigger and limit prices must align to the contract tick size.")
     product_type = str(product_type).strip().upper()
