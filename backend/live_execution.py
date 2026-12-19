@@ -401,6 +401,11 @@ class LiveExecutionCoordinator:
         )
         if intent is None or intent["state"] not in {"ACKNOWLEDGED", "PARTIALLY_FILLED"}:
             raise LiveOrderBlocked("Only a known acknowledged/part-filled order can be modified.")
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        if intent["side"] == "BUY" and not self.entry_window_verifier(now):
+            raise LiveOrderBlocked("BUY-order modifications are blocked after the 15:15 IST entry cutoff.")
+        if not self.session_verifier(now):
+            raise LiveOrderBlocked("Order modification requires a verified NSE F&O regular session.")
         order_id = str(intent.get("broker_order_id") or "").strip()
         if not order_id:
             raise LiveOrderBlocked("No broker order ID is available to modify.")
