@@ -17,7 +17,7 @@ from backend.angel_order_api import (
     build_nfo_limit_order,
 )
 from backend.execution_safety import ExecutionLedger
-from backend.nse_session import is_verified_fno_session
+from backend.nse_session import is_verified_fno_entry_window, is_verified_fno_session
 from backend.account_snapshot import summarize_account_snapshot
 
 
@@ -27,11 +27,13 @@ class LiveExecutionCoordinator:
     def __init__(
         self, *, ledger: ExecutionLedger, order_api: AngelOneOrderAPI,
         account_api=None, session_verifier=is_verified_fno_session,
+        entry_window_verifier=is_verified_fno_entry_window,
     ):
         self.ledger = ledger
         self.order_api = order_api
         self.account_api = account_api
         self.session_verifier = session_verifier
+        self.entry_window_verifier = entry_window_verifier
 
     def _validate_master_contract(self, contract: dict, *, require_fresh_candidate: bool = True) -> None:
         if not isinstance(contract, dict) or contract.get("source") != "ANGEL_ONE_MASTER":
@@ -55,9 +57,9 @@ class LiveExecutionCoordinator:
 
     def _verify_account_capacity(self, *, order_payload: dict) -> dict:
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
-        if not self.session_verifier(now):
+        if not self.entry_window_verifier(now):
             raise LiveOrderBlocked(
-                "NSE F&O regular session is not verified; no live order was sent."
+                "NSE F&O new-entry window is closed; new BUY orders stop at 15:15 IST."
             )
         if self.account_api is None:
             raise LiveOrderBlocked("Verified Angel One account snapshots are required before live entry.")
