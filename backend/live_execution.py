@@ -32,6 +32,26 @@ class LiveExecutionCoordinator:
         self.account_api = account_api
         self.session_verifier = session_verifier
 
+    def _validate_master_contract(self, contract: dict) -> None:
+        if not isinstance(contract, dict) or contract.get("source") != "ANGEL_ONE_MASTER":
+            raise LiveOrderBlocked("Live orders require a contract resolved from the Angel One instrument master.")
+        if not str(contract.get("token", "")).strip().isdigit():
+            raise LiveOrderBlocked("Angel One master token is missing or invalid.")
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        try:
+            loaded_at = datetime.fromisoformat(str(contract["master_loaded_at"]))
+            verified_at = datetime.fromisoformat(str(contract["master_verified_at"]))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise LiveOrderBlocked("Angel One contract-master timestamps are missing or invalid.") from exc
+        if loaded_at.tzinfo is None or verified_at.tzinfo is None:
+            raise LiveOrderBlocked("Angel One contract-master timestamps must be timezone-aware.")
+        master_age = (now - loaded_at.astimezone(now.tzinfo)).total_seconds()
+        candidate_age = (now - verified_at.astimezone(now.tzinfo)).total_seconds()
+        if master_age < -2 or master_age > 24 * 60 * 60:
+            raise LiveOrderBlocked("Angel One instrument master is stale; refresh it before trading.")
+        if candidate_age < -2 or candidate_age > 30:
+            raise LiveOrderBlocked("Research candidate is stale; rerun analysis on fresh Angel One ticks.")
+
     def _verify_account_capacity(self, *, order_payload: dict) -> dict:
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
         if not self.session_verifier(now):
@@ -351,6 +371,7 @@ class LiveExecutionCoordinator:
         order_id = str(intent.get("broker_order_id") or "").strip()
         if not order_id:
             raise LiveOrderBlocked("No broker order ID is available to modify.")
+        self._validate_master_contract(contract)
         if str(contract.get("symbol", "")).strip().upper() != str(intent["instrument"]).upper():
             raise LiveOrderBlocked("The modification contract does not match the original order.")
         if intent["side"] not in {"BUY", "SELL"} or quantity > int(intent["quantity"]):
@@ -494,6 +515,7 @@ class LiveExecutionCoordinator:
             raise LiveOrderBlocked(
                 "Explicit confirmation for this exact live order is required."
             )
+        self._validate_master_contract(contract)
         payload = build_nfo_limit_order(
             contract=contract, side="BUY", price=price,
             budget=budget, product_type=product_type,
@@ -533,6 +555,7 @@ class LiveExecutionCoordinator:
             raise LiveOrderBlocked(
                 "Explicit confirmation for this exact live exit is required."
             )
+        self._validate_master_contract(contract)
         payload = build_nfo_limit_order(
             contract=contract, side="SELL", price=price,
             quantity=quantity, product_type=product_type,
