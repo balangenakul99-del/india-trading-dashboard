@@ -71,13 +71,14 @@ def build_nfo_limit_order(
     contract: Mapping,
     side: str,
     price: float,
-    budget: float,
+    budget: float | None = None,
     product_type: str = "INTRADAY",
+    quantity: int | None = None,
 ) -> dict:
-    """Build a one-lot, long-only NFO option LIMIT order with budget checks."""
+    """Build a long-option BUY or position-closing SELL LIMIT order."""
     side = str(side).strip().upper()
-    if side != "BUY":
-        raise ValueError("This initial live adapter supports BUY-to-open only.")
+    if side not in {"BUY", "SELL"}:
+        raise ValueError("Only BUY and SELL NFO option orders are supported.")
     if not isinstance(contract, Mapping):
         raise TypeError("A verified contract mapping is required.")
 
@@ -104,24 +105,32 @@ def build_nfo_limit_order(
         lot_float = float(lot_raw)
         tick = float(tick_raw)
         limit_price = float(price)
-        capital = float(budget)
+        capital = None if budget is None else float(budget)
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Price, budget, lot size and tick size must be numeric.") from exc
     if (not math.isfinite(lot_float) or lot_float <= 0 or not lot_float.is_integer()
             or not math.isfinite(tick) or tick <= 0
-            or not math.isfinite(limit_price) or limit_price <= 0
-            or not math.isfinite(capital) or not 1000 <= capital <= 2000):
-        raise ValueError("Invalid lot, tick, price or budget. Budget must be ₹1,000–₹2,000.")
+            or not math.isfinite(limit_price) or limit_price <= 0):
+        raise ValueError("Invalid lot, tick or limit price.")
     lot_size = int(lot_float)
+    requested_quantity = lot_size if quantity is None else quantity
+    if isinstance(requested_quantity, bool) or not isinstance(requested_quantity, int) or requested_quantity <= 0 or requested_quantity % lot_size:
+        raise ValueError("Order quantity must be a positive whole number of contract lots.")
+    if side == "BUY":
+        if requested_quantity != lot_size:
+            raise ValueError("BUY-to-open is limited to one verified lot.")
+        if capital is None or not math.isfinite(capital) or not 1000 <= capital <= 2000:
+            raise ValueError("BUY budget must be ₹1,000–₹2,000.")
     steps = limit_price / tick
     if abs(steps - round(steps)) > 1e-7:
         raise ValueError("Limit price is not aligned to the contract tick size.")
-    outlay = limit_price * lot_size
-    deployment_cap = capital * 0.90
-    if outlay > deployment_cap + 1e-8:
-        raise ValueError(
-            f"One-lot premium ₹{outlay:,.2f} exceeds the 90% budget cap ₹{deployment_cap:,.2f}."
-        )
+    outlay = limit_price * requested_quantity
+    if side == "BUY":
+        deployment_cap = capital * 0.90
+        if outlay > deployment_cap + 1e-8:
+            raise ValueError(
+                f"One-lot premium ₹{outlay:,.2f} exceeds the 90% budget cap ₹{deployment_cap:,.2f}."
+            )
     product_type = str(product_type).strip().upper()
     if product_type not in {"INTRADAY", "CARRYFORWARD"}:
         raise ValueError("Unsupported NFO product type.")
@@ -130,7 +139,7 @@ def build_nfo_limit_order(
         "variety": "NORMAL",
         "tradingsymbol": symbol,
         "symboltoken": token,
-        "transactiontype": "BUY",
+        "transactiontype": side,
         "exchange": "NFO",
         "ordertype": "LIMIT",
         "producttype": product_type,
@@ -139,7 +148,7 @@ def build_nfo_limit_order(
         "triggerprice": "0",
         "squareoff": "0",
         "stoploss": "0",
-        "quantity": str(lot_size),
+        "quantity": str(requested_quantity),
     }
 
 
@@ -163,8 +172,9 @@ class AngelOneOrderAPI:
         )
 
     def place_limit_order(
-        self, *, contract: Mapping, side: str, price: float, budget: float,
-        product_type: str = "INTRADAY", user_confirmed: bool = False,
+        self, *, contract: Mapping, side: str, price: float, budget: float | None = None,
+        quantity: int | None = None, product_type: str = "INTRADAY",
+        user_confirmed: bool = False,
     ) -> dict:
         """Build and submit one confirmed LIMIT order; never retry ambiguous submissions."""
         if not self.live_enabled:
@@ -175,7 +185,7 @@ class AngelOneOrderAPI:
             raise LiveOrderBlocked("Transaction-specific user confirmation is required.")
         payload = build_nfo_limit_order(
             contract=contract, side=side, price=price, budget=budget,
-            product_type=product_type,
+            quantity=quantity, product_type=product_type,
         )
         headers = self.session.headers()
         try:
