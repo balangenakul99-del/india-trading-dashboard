@@ -330,6 +330,85 @@ class LiveExecutionCoordinator:
             **result,
         }
 
+    def modify_confirmed_limit_order(
+        self, *, intent_id: int, contract: dict, price: float,
+        quantity: int, budget: float | None = None,
+        product_type: str = "INTRADAY", user_confirmed: bool = False,
+    ) -> dict:
+        """Modify a known open NFO LIMIT order, then reconcile the broker state."""
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Explicit confirmation is required to modify this exact order.")
+        intent = next(
+            (row for row in self.ledger.unresolved_orders() if int(row["id"]) == int(intent_id)),
+            None,
+        )
+        if intent is None or intent["state"] not in {"ACKNOWLEDGED", "PARTIALLY_FILLED"}:
+            raise LiveOrderBlocked("Only a known acknowledged/part-filled order can be modified.")
+        order_id = str(intent.get("broker_order_id") or "").strip()
+        if not order_id:
+            raise LiveOrderBlocked("No broker order ID is available to modify.")
+        if str(contract.get("symbol", "")).strip().upper() != str(intent["instrument"]).upper():
+            raise LiveOrderBlocked("The modification contract does not match the original order.")
+        if intent["side"] not in {"BUY", "SELL"} or quantity > int(intent["quantity"]):
+            raise LiveOrderBlocked("Order modification cannot increase the original position quantity.")
+        if self.account_api is None:
+            raise LiveOrderBlocked("Verified Angel One order-book access is required before modification.")
+        try:
+            orders = self.account_api.get_order_book()
+        except Exception as exc:
+            raise LiveOrderBlocked("Could not verify the broker order before modification.") from exc
+        if not isinstance(orders, list):
+            raise LiveOrderBlocked("Angel One order book returned an invalid response.")
+        broker_order = next(
+            (row for row in orders if isinstance(row, dict)
+             and str(row.get("orderid", "")).strip() == order_id),
+            None,
+        )
+        if broker_order is None:
+            raise LiveOrderBlocked("Broker order is absent from the latest order book; reconcile manually.")
+        status = str(broker_order.get("orderstatus") or broker_order.get("status") or "").strip().lower()
+        if status not in {"open", "pending", "trigger pending", "put order req received"}:
+            raise LiveOrderBlocked(f"Broker order is {status or 'unknown'} and cannot be modified.")
+        try:
+            filled = int(float(broker_order.get("filledshares") or 0))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise LiveOrderBlocked("Broker filled quantity is invalid; modification is blocked.") from exc
+        if quantity < filled:
+            raise LiveOrderBlocked("Modified quantity cannot be less than the already-filled quantity.")
+
+        self.ledger.record_broker_observation(
+            snapshot_type="orders",
+            source_timestamp=datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
+            payload=orders,
+            verified=True,
+        )
+        self.ledger.transition(
+            intent_id, "UNKNOWN", event_type="BROKER_MODIFY_REQUEST_STARTED",
+            broker_order_id=order_id,
+            detail={"new_price": price, "new_quantity": quantity},
+        )
+        try:
+            result = self.order_api.modify_limit_order(
+                order_id=order_id,
+                contract=contract,
+                side=intent["side"],
+                price=price,
+                quantity=quantity,
+                budget=budget,
+                product_type=product_type,
+                user_confirmed=True,
+            )
+        except Exception:
+            # The broker may have applied a modification despite a lost response.
+            raise
+        reconciliation = self.reconcile_broker_state(account_api=self.account_api)
+        return {
+            "intent_id": intent_id,
+            "modify_requested": True,
+            **result,
+            "reconciliation": reconciliation,
+        }
+
     def cancel_confirmed_order(self, *, intent_id: int, user_confirmed: bool = False) -> dict:
         """Request cancellation for a known open order; reconcile before assuming it is cancelled."""
         if user_confirmed is not True:
