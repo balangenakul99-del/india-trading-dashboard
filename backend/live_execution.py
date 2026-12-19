@@ -365,6 +365,13 @@ class LiveExecutionCoordinator:
                 last_error=str(exc)[:500],
             )
             raise
+        except ValueError as exc:
+            self.ledger.transition(
+                intent["id"], "REJECTED",
+                event_type="LOCAL_ORDER_VALIDATION_REJECTED",
+                last_error=str(exc)[:500],
+            )
+            raise
         except Exception as exc:
             self.ledger.transition(
                 intent["id"], "UNKNOWN",
