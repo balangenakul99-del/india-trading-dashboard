@@ -88,8 +88,15 @@ def render_angel_stream_fno_research(load_data):
                     raise ValueError("Angel One account snapshot is stale or from the future. Refresh order book, positions and RMS.")
                 positions = account_snapshot.get("positions")
                 orders = account_snapshot.get("orders")
-                if not isinstance(positions, list) or not isinstance(orders, list):
+                rms = account_snapshot.get("rms")
+                if not isinstance(positions, list) or not isinstance(orders, list) or not isinstance(rms, dict):
                     raise ValueError("Angel One account snapshot is incomplete.")
+                available_cash = float(rms.get("availablecash"))
+                if not math.isfinite(available_cash) or available_cash < 1000:
+                    raise ValueError("Angel One available cash is below the ₹1,000 minimum strategy budget.")
+                effective_budget = min(float(budget), 2000.0, available_cash / 1.05)
+                if effective_budget < 1000:
+                    raise ValueError("Available cash after the 5% reserve is below ₹1,000.")
                 open_positions = 0
                 for position in positions:
                     if not isinstance(position, dict):
@@ -122,7 +129,7 @@ def render_angel_stream_fno_research(load_data):
                         candles_15m=candles_15m,
                         candles_60m=candles_60m,
                         option_rows=option_rows,
-                        capital=min(float(budget), 2000.0),
+                        capital=effective_budget,
                         deployment_fraction=min(float(deploy) / 100.0, 0.90),
                         open_positions=open_positions,
                         quote_fetched_at=None,
@@ -140,7 +147,7 @@ def render_angel_stream_fno_research(load_data):
                     "underlying": underlying,
                     "expiry": str(expiry),
                     "analysed_at": now.isoformat(),
-                    "account_snapshot_at": account_snapshot["captured_at"],
+                    "account_snapshot_at": account_snapshot["captured_at"],\n                    "effective_budget": effective_budget,
                     "budget": float(budget),
                     "deployment_pct": int(deploy),
                     "horizon_bars": int(horizon),
