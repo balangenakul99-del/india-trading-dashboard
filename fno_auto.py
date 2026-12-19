@@ -1,4 +1,4 @@
-"""Minimal Streamlit surface for the backend-owned automatic F&O paper engine."""
+"""Streamlit workspace for live Angel One F&O readiness and market monitoring."""
 from datetime import datetime
 import platform
 from zoneinfo import ZoneInfo
@@ -12,12 +12,6 @@ from backend.angel_credentials import (
 from backend.live_trading import live_trading_status
 from backend.zeroip_proxy import ZeroIPConfig, ZeroIPOrderTransport
 
-from backend.auto_fno import (
-    get_auto_paper_dashboard,
-    get_config,
-    run_auto_paper_cycle,
-    set_auto_paper_enabled,
-)
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
 from backend.exchange_candles import ExchangeCandleAggregator
 
@@ -179,12 +173,12 @@ def _subscribe_selected_contract(manager, underlying, token):
 def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                   stream_manager_class=AngelOneStreamManager):
     st.title("Automatic F&O")
-    st.caption("Search one index option · arm automatic paper mode · monitor the engine")
-    st.warning("PAPER TRADING ONLY · No broker order, modify, cancel or GTT endpoint is present.")
+    st.caption("Search index options · monitor Angel One live data · verify live-execution readiness")
+    st.warning("LIVE EXECUTION UNDER DEVELOPMENT · No real-money orders are sent by this build.")
     live_status = live_trading_status()
     with st.expander("Real-money trading · safety status", expanded=True):
         st.error("LIVE ORDER ROUTING LOCKED")
-        st.write("Real-money execution is not enabled. Verified market-data and account-safety gates are incomplete.")
+        st.write("The live execution foundation is being built. Order routing stays locked until broker, exchange, strategy and recovery checks pass.")
         for reason in live_status["blockers"]:
             st.write("• " + reason)
         st.caption("No broker order will be sent by this build.")
@@ -209,8 +203,10 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                         st.error(f"IPv6 egress verification failed: {type(exc).__name__}: {detail[:240]}")
                         st.stop()
                 if egress["matches_configured"]:
+                    st.session_state["zeroip_egress_verified"] = True
                     st.success("Zero IP egress IPv6 matches the IPv6 configured in Streamlit secrets.")
                 else:
+                    st.session_state["zeroip_egress_verified"] = False
                     st.error("Zero IP egress IPv6 DOES NOT match the IPv6 configured in Streamlit secrets. Keep live trading disabled.")
                 st.caption("The returned IP is checked internally and is not displayed. An HTTP response from Angel One confirms host reachability, not broker authentication.")
             except Exception as exc:
@@ -225,12 +221,8 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         st.caption(f"Session: {st.session_state.get('angel_login_time', 'active')}")
     with top_right:
         if st.button("Disconnect", use_container_width=True, key="auto_fno_disconnect"):
-            account = get_auto_paper_dashboard()
-            if account["open_positions"]:
-                st.warning("Disconnect is blocked while a paper position is open. Keep market-data access available so the backend can continue checking simulated exits.")
-            else:
-                _clear_angel_session()
-                st.rerun()
+            _clear_angel_session()
+            st.rerun()
         if platform.system() == "Windows" and _cloud_credentials() is None:
             if st.button("Forget linked credentials", use_container_width=True, key="auto_fno_forget"):
                 try:
@@ -316,7 +308,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     with s2:
         if st.button("Stop market feed", use_container_width=True):
             manager.stop()
-            st.info("WebSocket stopped. New entries remain blocked; open paper positions still use fresh quote checks when available.")
+            st.info("WebSocket stopped. Live execution readiness is blocked until the exchange feed is restored.")
 
     stream = manager.snapshot()
     if stream.get("thread_alive") and str(stream.get("status", "")).lower() == "connected":
@@ -366,74 +358,33 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     else:
         st.info("Collecting enough live ticks to complete the first 5-minute candle.")
 
-    cfg = get_config()
-    enabled = bool((cfg or {}).get("enabled", 0))
-    if enabled:
-        if st.button("PAUSE NEW ENTRIES", type="primary", use_container_width=True):
-            try:
-                set_auto_paper_enabled(False, lot_size)
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-    else:
-        if st.button("ARM NEW PAPER ENTRIES", type="primary", use_container_width=True):
-            try:
-                set_auto_paper_enabled(True, lot_size)
-                st.rerun()
-            except Exception as exc:
-                st.error(str(exc))
-
-    st.caption("Backend risk policy: ₹1,500 maximum capital · 90% deployment cap · one open position · one lot · 0.5% risk/trade · 2% daily loss stop. These limits are not editable in the interface.")
-    st.caption("Pausing prevents new entries; any existing simulated position continues to be checked for stop, target, reversal and end-of-day exits while the app and broker session remain available.")
-
-    engine_status = "Automatic paper engine is paused."
-    cfg = get_config()
-    if cfg:
-        try:
-            engine_status = run_auto_paper_cycle(
-                underlying, token, master, load_data, quote_fetcher,
-                st.session_state["angel_api"], st.session_state["angel_client"],
-                st.session_state["angel_jwt"],
-                stream_connected=bool(stream.get("thread_alive")),
-            )
-        except Exception as exc:
-            engine_status = f"BLOCKED safely: {type(exc).__name__}."
-    if "blocked" in engine_status.lower() or "paused" in engine_status.lower() or "waiting" in engine_status.lower():
-        st.warning(engine_status)
-    else:
-        st.info(engine_status)
-
-    dashboard = get_auto_paper_dashboard()
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Paper balance", f"₹{dashboard['balance']:,.2f}")
-    m2.metric("Realised P&L", f"₹{dashboard['realised_pnl']:+,.2f}")
-    m3.metric("Today's P&L", f"₹{dashboard['daily_pnl']:+,.2f}")
-    m4.metric("Open positions", str(dashboard["open_positions"]))
-
-    if dashboard["open_trade"]:
-        trade = dashboard["open_trade"]
-        st.markdown("**Open paper position**")
-        if dashboard.get("open_trade_kind") == "option":
-            label = f"{trade['option_symbol']} · BUY {trade['lots']} lot"
-        else:
-            label = f"{trade['symbol']} · {trade['side']} {trade['lots']} futures lot(s)"
-        st.write(
-            f"{label} · Entry ₹{float(trade['entry']):,.2f} · "
-            f"Stop ₹{float(trade['stop']):,.2f} · Target ₹{float(trade['target']):,.2f}"
-        )
-    trades = dashboard["trades"]
-    if not trades.empty:
-        st.markdown("**Paper trade history**")
-        st.dataframe(trades, use_container_width=True, hide_index=True)
-        st.download_button(
-            "Export paper history", trades.to_csv(index=False),
-            "automatic_fno_paper_history.csv", "text/csv",
-        )
-
+    st.divider()
+    st.subheader("Live execution readiness")
+    st.error("REAL-MONEY ORDER ROUTING: LOCKED")
+    session_ok = bool(st.session_state.get("angel_jwt"))
+    stream_ok = bool(
+        stream.get("thread_alive")
+        and str(stream.get("status", "")).lower() == "connected"
+    )
+    from backend.nse_session import is_verified_fno_session
+    exchange_session_ok = is_verified_fno_session(datetime.now(IST))
+    static_ip_ok = bool(st.session_state.get("zeroip_egress_verified", False))
+    readiness = [
+        ("Angel One authenticated session", session_ok),
+        ("Angel One WebSocket connected", stream_ok),
+        ("Selected option contract found in Angel One master", bool(token and selected_symbol)),
+        ("NSE F&O regular session and supported holiday calendar", exchange_session_ok),
+        ("Zero IP static IPv6 diagnostic passed this session", static_ip_ok),
+    ]
+    for label, passed in readiness:
+        st.write(("✓ " if passed else "○ ") + label)
     st.caption(
-        "New entries remain fail-closed: Yahoo historical candles are not verified exchange-time signal bars, "
-        "and the app does not independently verify NSE holiday/special sessions. The engine can monitor/manage "
-        "an existing simulated option position using fresh Angel One option quotes, but it will not open a new "
-        "position until those backend gates are genuinely satisfied. Keep this page open; Streamlit Cloud is not "
-        "an always-on unattended worker. Real-money trading is not implemented."
+        "A green readiness item is not permission to trade. The execution engine still needs "
+        "a verified account preflight, durable order reconciliation, exit handling, strategy "
+        "integration and a supervised worker. No order button is exposed while these controls "
+        "are incomplete."
+    )
+    st.info(
+        "Paper-trading controls have been removed from this workspace. The old paper records "
+        "and backend modules are retained as legacy history; they are not the target execution path."
     )
