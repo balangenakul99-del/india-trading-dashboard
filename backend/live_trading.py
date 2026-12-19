@@ -17,6 +17,7 @@ LIVE_BLOCKERS = (
     "The NSE F&O calendar currently supports 2026 only; unknown years and special sessions fail closed.",
     "The strategy still needs exchange-timestamp-verified underlying and option data, contract-master provenance, quote freshness, and executable-price checks.",
     "The broker order book, trade book, positions, RMS, partial fills, and restart recovery need an end-to-end live-account validation.",
+    "Brokerage, statutory charges, spread, slippage and realized P&L are not yet included in the end-to-end budget and risk model.",
     "The execution process is not yet a supervised, single-instance, restart-safe worker with durable local storage and tested crash recovery.",
     "Broker order-rate limits, tagging, product-type settings, and the approved static-IP route need final account-specific compliance verification.",
     "No real-money order has been submitted by this application; do not enable unattended execution until every blocker is cleared.",
