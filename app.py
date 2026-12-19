@@ -24,7 +24,7 @@ st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wi
 apply_theme()
 
 st.title("🇮🇳 India Trading Desk")
-st.caption("Automatic F&O • searchable index options • backend-managed paper trading")
+st.caption("Live F&O workspace • searchable index options • Angel One execution readiness")
 
 INDEXES = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
