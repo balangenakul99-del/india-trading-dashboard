@@ -448,12 +448,39 @@ class LiveExecutionCoordinator:
             quantity=quantity,
             product_type=product_type,
         )
+        rms = None
+        if intent["side"] == "BUY":
+            try:
+                rms = self.account_api.get_rms()
+                available_cash = float(rms.get("availablecash"))
+            except Exception as exc:
+                raise LiveOrderBlocked("Could not verify available cash for BUY-order modification.") from exc
+            if not isinstance(rms, dict) or not isfinite(available_cash):
+                raise LiveOrderBlocked("Angel One RMS cash snapshot is invalid.")
+            if available_cash < float(price) * quantity * 1.05:
+                raise LiveOrderBlocked("Modified BUY order exceeds available cash after the 5% reserve.")
+
+        snapshot_time = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
         self.ledger.record_broker_observation(
             snapshot_type="orders",
-            source_timestamp=datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
+            source_timestamp=snapshot_time,
             payload=orders,
             verified=True,
         )
+        if intent["side"] == "SELL":
+            self.ledger.record_broker_observation(
+                snapshot_type="positions",
+                source_timestamp=snapshot_time,
+                payload=positions,
+                verified=True,
+            )
+        else:
+            self.ledger.record_broker_observation(
+                snapshot_type="rms",
+                source_timestamp=snapshot_time,
+                payload=rms,
+                verified=True,
+            )
         self.ledger.transition(
             intent_id, "UNKNOWN", event_type="BROKER_MODIFY_REQUEST_STARTED",
             broker_order_id=order_id,
