@@ -80,7 +80,7 @@ def test_unverified_index_tick_is_rejected():
 
 def test_verified_contract_from_master_converts_tick_size_to_rupees():
     contract = verified_contract_from_master(
-        _master(), "NIFTY26DEC25000CE", now=NOW
+        _master(), "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW
     )
     assert contract["token"] == "123456"
     assert contract["lot_size"] == 65
