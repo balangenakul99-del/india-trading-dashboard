@@ -354,6 +354,15 @@ class LiveExecutionCoordinator:
             )
             raise
 
+        if not isinstance(result, dict):
+            self.ledger.transition(
+                intent["id"], "UNKNOWN",
+                event_type="BROKER_ACK_INVALID_SHAPE",
+                last_error="Order adapter returned a non-dictionary response.",
+            )
+            raise OrderSubmissionUncertain(
+                "Order adapter returned an invalid acknowledgement; reconcile before retrying."
+            )
         order_id = str(result.get("order_id", "")).strip()
         if not order_id:
             self.ledger.transition(
