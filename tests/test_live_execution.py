@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -13,6 +13,9 @@ CONTRACT = {
     "expiry": (date.today() + timedelta(days=5)).strftime("%d%b%Y").upper(),
     "lot_size": 65,
     "tick_size": 0.05,
+    "source": "ANGEL_ONE_MASTER",
+    "master_loaded_at": datetime.now().astimezone().isoformat(),
+    "master_verified_at": datetime.now().astimezone().isoformat(),
 }
 
 
@@ -41,14 +44,17 @@ class FakeOrderAPI:
         return self.result
 
 
-def make_coordinator(tmp_path, api, account_api=None):
+def make_coordinator(tmp_path, api, account_api=None, session_verifier=None):
+    fresh_stamp = datetime.now().astimezone().isoformat()
+    CONTRACT["master_loaded_at"] = fresh_stamp
+    CONTRACT["master_verified_at"] = fresh_stamp
     ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
     ledger.set_kill_switch(False, reason="unit test")
     if account_api is None:
         account_api = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
     return LiveExecutionCoordinator(
         ledger=ledger, order_api=api, account_api=account_api,
-        session_verifier=lambda _now: True,
+        session_verifier=session_verifier or (lambda _now: True),
     ), ledger
 
 
@@ -249,10 +255,8 @@ def test_account_preflight_blocks_pending_orders_positions_or_insufficient_cash(
 def test_unverified_exchange_session_blocks_before_account_or_order_calls(tmp_path):
     api = FakeOrderAPI()
     account = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
-    ledger = ExecutionLedger(tmp_path / "closed-session.sqlite3")
-    ledger.set_kill_switch(False, reason="unit test")
-    coordinator = LiveExecutionCoordinator(
-        ledger=ledger, order_api=api, account_api=account,
+    coordinator, ledger = make_coordinator(
+        tmp_path, api, account_api=account,
         session_verifier=lambda _now: False,
     )
 
