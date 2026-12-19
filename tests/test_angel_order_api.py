@@ -391,8 +391,15 @@ def test_stoploss_cancel_uses_stoploss_variety():
 
 
 
-def test_stoploss_requires_live_gate_kill_switch_off_and_confirmation():
-    transport = FakeTransport()
+def test_stoploss_confirmation_is_required_even_when_entry_kill_switch_is_on():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-SL-CONFIRM-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
     api = AngelOneOrderAPI(
         session=session(), transport=transport, kill_switch=KillSwitch(True),
         live_enabled=True,
@@ -402,13 +409,11 @@ def test_stoploss_requires_live_gate_kill_switch_off_and_confirmation():
         quantity=65, reference_ltp=10.00,
         reference_quote_at=datetime.now().astimezone().isoformat(),
     )
-    with pytest.raises(LiveOrderBlocked, match="kill switch"):
-        api.place_stoploss_limit_order(**args, user_confirmed=True)
-    api.kill_switch = KillSwitch(False)
+    result = api.place_stoploss_limit_order(**args, user_confirmed=True)
+    assert result["order_id"] == "ANGEL-SL-CONFIRM-1"
     with pytest.raises(LiveOrderBlocked, match="confirmation"):
         api.place_stoploss_limit_order(**args)
-    assert transport.calls == []
-
+    assert len(transport.calls) == 1
 
 
 def test_stoploss_rejects_stale_reference_quote():
