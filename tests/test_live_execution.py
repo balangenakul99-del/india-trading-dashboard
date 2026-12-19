@@ -797,3 +797,29 @@ def test_normal_modify_path_cannot_modify_stoploss_intent(tmp_path):
             price=9.45, quantity=65, user_confirmed=True,
         )
     assert api.calls == 0
+
+
+
+def test_coordinator_can_attach_stoploss_with_entry_kill_switch_active(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    ledger.set_kill_switch(True, reason="emergency entry stop")
+    result = coordinator.submit_confirmed_stoploss_sell(
+        idempotency_key="protective-stop-under-kill",
+        contract=CONTRACT,
+        trigger_price=9.50,
+        limit_price=9.40,
+        quantity=65,
+        reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
+        user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-1"
+    assert api.calls == 1
+    assert ledger.kill_switch_active()
