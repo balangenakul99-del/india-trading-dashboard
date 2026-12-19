@@ -440,3 +440,21 @@ def test_cancel_request_releases_if_fresh_order_book_still_shows_open(tmp_path):
     coordinator.reconcile_broker_state(account_api=account)
 
     assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+
+
+
+def test_cancelled_order_with_partial_fill_remains_position_managed(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    create_acknowledged_intent(ledger)
+    result = coordinator.reconcile_broker_state(
+        account_api=FakeAccountAPI(
+            orders=[{
+                "orderid": "ANGEL-1", "orderstatus": "cancelled",
+                "filledshares": "30",
+            }],
+            trades=[{"orderid": "ANGEL-1", "fillsize": "30"}],
+        )
+    )
+    assert result["reconciled"][0]["state"] == "PARTIALLY_FILLED"
+    assert ledger.unresolved_orders()[0]["state"] == "PARTIALLY_FILLED"
