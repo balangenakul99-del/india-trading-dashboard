@@ -15,7 +15,7 @@ LIVE_BLOCKERS = (
     "Zero IP egress is checked before each order, but the actual registered Angel One static IPv6 has not yet been verified from this running application.",
     "The new broker account snapshots and reconciliation path have unit tests but have not been exercised against the user's live Angel One account.",
     "The NSE F&O calendar currently supports 2026 only; unknown years and special sessions fail closed.",
-    "The strategy still needs exchange-timestamp-verified underlying and option data, contract-master provenance, quote freshness, and executable-price checks.",
+    "Angel One stream research now validates exchange timestamps and a fresh instrument master, but the candidate is not yet connected to execution and quote/price checks must be repeated immediately before any order.",
     "The broker order book, trade book, positions, RMS, partial fills, and restart recovery need an end-to-end live-account validation.",
     "Brokerage, statutory charges, spread, slippage and realized P&L are not yet included in the end-to-end budget and risk model.",
     "The execution process is not yet a supervised, single-instance, restart-safe worker with durable local storage and tested crash recovery.",
