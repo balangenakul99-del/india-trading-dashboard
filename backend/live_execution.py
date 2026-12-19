@@ -6,6 +6,7 @@ intent before broker submission and fails closed on ambiguous outcomes.
 from __future__ import annotations
 
 from datetime import datetime
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 from backend.angel_order_api import (
@@ -21,9 +22,62 @@ from backend.execution_safety import ExecutionLedger
 class LiveExecutionCoordinator:
     """Persist one live order intent and submit it at most once."""
 
-    def __init__(self, *, ledger: ExecutionLedger, order_api: AngelOneOrderAPI):
+    def __init__(self, *, ledger: ExecutionLedger, order_api: AngelOneOrderAPI, account_api=None):
         self.ledger = ledger
         self.order_api = order_api
+        self.account_api = account_api
+
+    def _verify_account_capacity(self, *, order_payload: dict) -> dict:
+        if self.account_api is None:
+            raise LiveOrderBlocked("Verified Angel One account snapshots are required before live entry.")
+        try:
+            orders = self.account_api.get_order_book()
+            positions = self.account_api.get_positions()
+            rms = self.account_api.get_rms()
+        except Exception as exc:
+            raise LiveOrderBlocked("Angel One account preflight failed; no order was sent.") from exc
+        if not isinstance(orders, list) or not isinstance(positions, list) or not isinstance(rms, dict):
+            raise LiveOrderBlocked("Angel One account preflight returned invalid data.")
+
+        terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
+        for order in orders:
+            if not isinstance(order, dict):
+                raise LiveOrderBlocked("Angel One order book contains an invalid row.")
+            if str(order.get("exchange", "")).upper() != "NFO":
+                continue
+            status = str(order.get("orderstatus") or order.get("status") or "").strip().lower()
+            if status not in terminal:
+                raise LiveOrderBlocked("An unresolved NFO broker order exists; reconcile it before entry.")
+
+        for position in positions:
+            if not isinstance(position, dict):
+                raise LiveOrderBlocked("Angel One position snapshot contains an invalid row.")
+            if str(position.get("exchange", "")).upper() != "NFO":
+                continue
+            try:
+                net_quantity = float(position.get("netqty"))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise LiveOrderBlocked("An NFO position has an unknown net quantity.") from exc
+            if not isfinite(net_quantity) or net_quantity != 0:
+                raise LiveOrderBlocked("An existing NFO position is open; new entries are blocked.")
+
+        try:
+            available_cash = float(rms.get("availablecash"))
+            estimated_outlay = float(order_payload["price"]) * int(order_payload["quantity"])
+        except (TypeError, ValueError, OverflowError, KeyError) as exc:
+            raise LiveOrderBlocked("Angel One RMS cash or order cost is missing/invalid.") from exc
+        if not isfinite(available_cash) or available_cash < estimated_outlay * 1.05:
+            raise LiveOrderBlocked("Available Angel One cash does not cover premium plus a 5% reserve.")
+
+        timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
+        for snapshot_type, payload in (("orders", orders), ("positions", positions), ("rms", rms)):
+            self.ledger.record_broker_observation(
+                snapshot_type=snapshot_type,
+                source_timestamp=timestamp,
+                payload=payload,
+                verified=True,
+            )
+        return {"available_cash": available_cash, "estimated_outlay": estimated_outlay}
 
     def reconcile_broker_state(self, *, account_api) -> dict:
         """Refresh read-only broker snapshots and reconcile known broker order IDs.
@@ -165,6 +219,7 @@ class LiveExecutionCoordinator:
             budget=budget,
             product_type=product_type,
         )
+        account_preflight = self._verify_account_capacity(order_payload=payload)
         intent = self.ledger.create_intent(
             idempotency_key=idempotency_key,
             mode="LIVE",
@@ -242,4 +297,4 @@ class LiveExecutionCoordinator:
             broker_order_id=order_id,
             detail={"broker_status": str(result.get("status", "SUBMITTED"))},
         )
-        return {"intent_id": intent["id"], **result}
+        return {"intent_id": intent["id"], "account_preflight": account_preflight, **result}
