@@ -211,3 +211,25 @@ def test_static_egress_mismatch_blocks_before_post():
     with pytest.raises(LiveOrderBlocked, match="egress"):
         api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert transport.calls == []
+
+
+
+def test_live_sell_limit_order_sends_sell_transaction_type():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-SELL-123"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    result = api.place_limit_order(
+        contract=CONTRACT, side="SELL", price=12.00,
+        quantity=65, user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-SELL-123"
+    assert transport.calls[0][1]["transactiontype"] == "SELL"
