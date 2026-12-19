@@ -212,6 +212,9 @@ class ExecutionLedger:
                 raise ValueError(f"Illegal order transition: {old} -> {new_state}")
             if broker_order_id is not None and not str(broker_order_id).strip():
                 raise ValueError("Broker order id cannot be blank.")
+            if (broker_order_id is not None and row["broker_order_id"] is not None
+                    and str(broker_order_id) != row["broker_order_id"]):
+                raise ValueError("Broker order id is immutable once assigned to an intent.")
             now = _utc_now()
             con.execute(
                 """UPDATE order_intents SET state=?,broker_order_id=COALESCE(?,broker_order_id),
