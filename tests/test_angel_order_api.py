@@ -84,11 +84,19 @@ def test_rejects_wrong_tick_size():
         )
 
 
-def test_rejects_sell_and_non_option_contracts():
-    with pytest.raises(ValueError, match="BUY-to-open"):
+def test_builds_position_closing_sell_and_rejects_non_lot_quantity():
+    order = build_nfo_limit_order(
+        contract=CONTRACT, side="SELL", price=10, quantity=65
+    )
+    assert order["transactiontype"] == "SELL"
+    assert order["quantity"] == "65"
+    with pytest.raises(ValueError, match="whole number of contract lots"):
         build_nfo_limit_order(
-            contract=CONTRACT, side="SELL", price=10, budget=1500
+            contract=CONTRACT, side="SELL", price=10, quantity=66
         )
+
+
+def test_rejects_non_option_contracts():
     invalid = dict(CONTRACT, symbol="NIFTY-EQ")
     with pytest.raises(ValueError, match="index-option"):
         build_nfo_limit_order(
