@@ -49,3 +49,17 @@ def test_rejects_insufficient_exchange_candles():
     now = datetime(2026, 12, 21, 12, 0, 10, tzinfo=IST)
     frame = candle_frame(datetime(2026, 12, 21, 9, 5, tzinfo=IST), count=34)
     assert not _verified_exchange_candles(frame, now=now)
+
+
+
+def test_rejects_malformed_ohlc_relationships():
+    now = datetime(2026, 12, 21, 12, 0, 10, tzinfo=IST)
+    frame = candle_frame(datetime(2026, 12, 21, 9, 5, tzinfo=IST))
+    frame.iloc[-1, frame.columns.get_loc("High")] = 99.5
+    assert not _verified_exchange_candles(frame, now=now)
+
+
+def test_rejects_unaligned_five_minute_bar_timestamps():
+    now = datetime(2026, 12, 21, 12, 0, 10, tzinfo=IST)
+    frame = candle_frame(datetime(2026, 12, 21, 9, 6, tzinfo=IST))
+    assert not _verified_exchange_candles(frame, now=now)
