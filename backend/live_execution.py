@@ -17,6 +17,7 @@ from backend.angel_order_api import (
     build_nfo_limit_order,
 )
 from backend.execution_safety import ExecutionLedger
+from backend.nse_session import is_verified_fno_session
 
 
 class LiveExecutionCoordinator:
