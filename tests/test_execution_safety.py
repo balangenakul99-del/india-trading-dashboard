@@ -125,3 +125,26 @@ def test_intent_validation_rejects_bad_inputs(tmp_path):
     with pytest.raises(ValueError):
         ledger.record_broker_observation(snapshot_type="orders",
             source_timestamp="2026-12-15T09:30:00", payload=[], verified=True)
+
+
+def test_live_intent_requires_explicit_gate_and_persistent_kill_switch(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "live-ledger.sqlite3")
+    with pytest.raises(ValueError, match="explicit live-execution gate"):
+        ledger.create_intent(
+            idempotency_key="live-1", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+        )
+    with pytest.raises(RuntimeError, match="kill switch"):
+        ledger.create_intent(
+            idempotency_key="live-2", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+            allow_live=True,
+        )
+    ledger.set_kill_switch(False, reason="unit test only")
+    intent = ledger.create_intent(
+        idempotency_key="live-3", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+        allow_live=True,
+    )
+    assert intent["mode"] == "LIVE"
+    assert intent["state"] == "CREATED"
