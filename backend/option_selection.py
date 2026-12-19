@@ -151,7 +151,7 @@ def rank_option_candidates(paths, spot, option_rows, horizon_bars,
         raise ValueError("Scenario paths contain invalid prices.")
     spot, budget, deploy_pct = float(spot), float(budget), float(deploy_pct)
     horizon_bars = int(horizon_bars)
-    if not np.isfinite(spot) or spot <= 0 or budget <= 0 or budget > 1500 or not 0 < deploy_pct <= 90 or horizon_bars <= 0:
+    if not np.isfinite(spot) or spot <= 0 or budget <= 0 or budget > 2000 or not 0 < deploy_pct <= 90 or horizon_bars <= 0:
         raise ValueError("Budget, deployment, spot or horizon violates the F&O research limits.")
     if len(paths[0]) != horizon_bars + 1:
         raise ValueError("Scenario path length does not match the forecast horizon.")
