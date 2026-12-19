@@ -79,6 +79,20 @@ def test_illegal_transition_and_duplicate_broker_order_id_rejected(tmp_path):
         ledger.transition(two["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="B-1")
 
 
+def test_broker_order_id_cannot_be_changed_after_assignment(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test")
+    intent = ledger.create_intent(idempotency_key="stable-id", mode="PAPER",
+                                  instrument="NIFTY", side="BUY", quantity=1,
+                                  order_type="LIMIT", limit_price=100.0)
+    ledger.transition(intent["id"], "SUBMITTING", event_type="start")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack",
+                      broker_order_id="BROKER-1")
+    with pytest.raises(ValueError, match="immutable"):
+        ledger.transition(intent["id"], "PARTIALLY_FILLED", event_type="fill",
+                          broker_order_id="BROKER-2")
+
+
 def test_only_verified_timezone_aware_broker_observations_are_returned(tmp_path):
     ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
     ledger.record_broker_observation(snapshot_type="positions",
