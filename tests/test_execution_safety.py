@@ -148,3 +148,21 @@ def test_live_intent_requires_explicit_gate_and_persistent_kill_switch(tmp_path)
     )
     assert intent["mode"] == "LIVE"
     assert intent["state"] == "CREATED"
+
+
+
+def test_live_sell_intent_is_allowed_under_entry_kill_switch(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "live-ledger.sqlite3")
+    with pytest.raises(RuntimeError, match="new BUY"):
+        ledger.create_intent(
+            idempotency_key="blocked-buy", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+            allow_live=True,
+        )
+    intent = ledger.create_intent(
+        idempotency_key="risk-reducing-sell", mode="LIVE",
+        instrument="NIFTY26DEC24000CE", side="SELL", quantity=65,
+        order_type="STOPLOSS_LIMIT", limit_price=9.40, allow_live=True,
+    )
+    assert intent["side"] == "SELL"
+    assert ledger.kill_switch_active()
