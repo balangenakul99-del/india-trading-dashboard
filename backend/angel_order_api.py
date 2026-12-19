@@ -1,0 +1,188 @@
+"""Guarded Angel One NFO LIMIT-order adapter.
+
+This is an execution boundary, not a strategy. It sends no order unless the
+application's live-routing flag is enabled, the persistent kill switch is OFF,
+and the caller supplies transaction-specific confirmation. It never retries.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+from dataclasses import dataclass
+from typing import Mapping
+
+from backend.zeroip_proxy import ZeroIPOrderTransport
+
+PLACE_ORDER_PATH = "/rest/secure/angelbroking/order/v1/placeOrder"
+
+
+class LiveOrderBlocked(RuntimeError):
+    """A local safety precondition prevented live broker submission."""
+
+
+class OrderSubmissionUncertain(RuntimeError):
+    """The broker submission outcome is ambiguous; reconcile before retrying."""
+
+
+@dataclass(frozen=True)
+class AngelOneSession:
+    api_key: str
+    client_code: str
+    jwt_token: str
+    client_local_ip: str
+    client_public_ip: str
+    mac_address: str
+
+    def headers(self) -> dict[str, str]:
+        values = {
+            "Authorization": f"Bearer {self.jwt_token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-UserType": "USER",
+            "X-SourceID": "WEB",
+            "X-ClientLocalIP": self.client_local_ip,
+            "X-ClientPublicIP": self.client_public_ip,
+            "X-MACAddress": self.mac_address,
+            "X-PrivateKey": self.api_key,
+        }
+        if any(not str(value).strip() for value in values.values()):
+            raise ValueError("Angel One session headers are incomplete.")
+        return values
+
+
+def build_nfo_limit_order(
+    *,
+    contract: Mapping,
+    side: str,
+    price: float,
+    budget: float,
+    product_type: str = "INTRADAY",
+) -> dict:
+    """Build a one-lot, long-only NFO option LIMIT order with budget checks."""
+    side = str(side).strip().upper()
+    if side != "BUY":
+        raise ValueError("This initial live adapter supports BUY-to-open only.")
+    if not isinstance(contract, Mapping):
+        raise TypeError("A verified contract mapping is required.")
+
+    symbol = str(contract.get("symbol", "")).strip().upper()
+    token = str(contract.get("token", "")).strip()
+    expiry = contract.get("expiry")
+    lot_raw = contract.get("lot_size")
+    tick_raw = contract.get("tick_size")
+    if not symbol.endswith(("CE", "PE")) or not token.isdigit():
+        raise ValueError("Only verified NFO index-option contracts are supported.")
+    if not expiry:
+        raise ValueError("Contract expiry is required.")
+    try:
+        lot_float = float(lot_raw)
+        tick = float(tick_raw)
+        limit_price = float(price)
+        capital = float(budget)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Price, budget, lot size and tick size must be numeric.") from exc
+    if (not math.isfinite(lot_float) or lot_float <= 0 or not lot_float.is_integer()
+            or not math.isfinite(tick) or tick <= 0
+            or not math.isfinite(limit_price) or limit_price <= 0
+            or not math.isfinite(capital) or not 1000 <= capital <= 2000):
+        raise ValueError("Invalid lot, tick, price or budget. Budget must be ₹1,000–₹2,000.")
+    lot_size = int(lot_float)
+    steps = limit_price / tick
+    if abs(steps - round(steps)) > 1e-7:
+        raise ValueError("Limit price is not aligned to the contract tick size.")
+    outlay = limit_price * lot_size
+    deployment_cap = capital * 0.90
+    if outlay > deployment_cap + 1e-8:
+        raise ValueError(
+            f"One-lot premium ₹{outlay:,.2f} exceeds the 90% budget cap ₹{deployment_cap:,.2f}."
+        )
+    product_type = str(product_type).strip().upper()
+    if product_type not in {"INTRADAY", "CARRYFORWARD"}:
+        raise ValueError("Unsupported NFO product type.")
+
+    return {
+        "variety": "NORMAL",
+        "tradingsymbol": symbol,
+        "symboltoken": token,
+        "transactiontype": "BUY",
+        "exchange": "NFO",
+        "ordertype": "LIMIT",
+        "producttype": product_type,
+        "duration": "DAY",
+        "price": f"{limit_price:.2f}",
+        "triggerprice": "0",
+        "squareoff": "0",
+        "stoploss": "0",
+        "quantity": str(lot_size),
+    }
+
+
+class AngelOneOrderAPI:
+    """Small, no-retry order boundary. No strategy or background worker lives here."""
+
+    def __init__(
+        self,
+        *,
+        session: AngelOneSession,
+        transport: ZeroIPOrderTransport,
+        kill_switch,
+        live_enabled: bool | None = None,
+    ):
+        self.session = session
+        self.transport = transport
+        self.kill_switch = kill_switch
+        self.live_enabled = (
+            str(os.getenv("ITD_LIVE_ORDER_ROUTING_ENABLED", "")).lower() == "true"
+            if live_enabled is None else bool(live_enabled)
+        )
+
+    def place_limit_order(self, payload: Mapping, *, user_confirmed: bool = False) -> dict:
+        """Submit one confirmed LIMIT order; never retry ambiguous submissions."""
+        if not self.live_enabled:
+            raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
+        if self.kill_switch.kill_switch_active():
+            raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Transaction-specific user confirmation is required.")
+        required = {
+            "variety", "tradingsymbol", "symboltoken", "transactiontype",
+            "exchange", "ordertype", "producttype", "duration", "price", "quantity",
+        }
+        if not isinstance(payload, Mapping) or not required.issubset(payload):
+            raise ValueError("Angel One order payload is incomplete.")
+        if (str(payload["exchange"]).upper() != "NFO"
+                or str(payload["ordertype"]).upper() != "LIMIT"
+                or str(payload["transactiontype"]).upper() != "BUY"
+                or str(payload["variety"]).upper() != "NORMAL"
+                or str(payload["duration"]).upper() != "DAY"):
+            raise ValueError("Only regular-session NFO BUY LIMIT DAY orders are allowed.")
+        try:
+            response = self.transport.post_order(
+                PLACE_ORDER_PATH, dict(payload), self.session.headers()
+            )
+        except Exception as exc:
+            # A transport failure after POST may have reached the broker. Never retry here.
+            raise OrderSubmissionUncertain(
+                "Order submission outcome is unknown. Reconcile Angel One's order book before any retry."
+            ) from exc
+        try:
+            body = json.loads(response.data.decode("utf-8"))
+        except (AttributeError, UnicodeDecodeError, ValueError) as exc:
+            raise OrderSubmissionUncertain(
+                "Angel One response could not be parsed. Reconcile the order book before any retry."
+            ) from exc
+        if int(getattr(response, "status", 0)) != 200:
+            raise OrderSubmissionUncertain(
+                f"Angel One returned HTTP {getattr(response, 'status', 'unknown')}; reconcile the order book."
+            )
+        if not isinstance(body, dict) or body.get("status") is not True:
+            message = body.get("message", "No broker detail returned.") if isinstance(body, dict) else "Unexpected broker response."
+            raise RuntimeError(f"Angel One rejected the order: {str(message)[:240]}")
+        data = body.get("data") or {}
+        order_id = str(data.get("orderid", "")).strip()
+        if not order_id:
+            raise OrderSubmissionUncertain(
+                "Broker response did not include an order ID. Reconcile the order book before any retry."
+            )
+        return {"order_id": order_id, "status": "SUBMITTED", "message": str(body.get("message", ""))}
