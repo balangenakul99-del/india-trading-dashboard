@@ -10,7 +10,7 @@ The live-execution foundation currently includes:
 
 - Read-only Angel One order-book, trade-book, positions and RMS access through the configured Zero IP route.
 - Static IPv6 egress verification before broker order actions.
-- A durable execution ledger with idempotency keys, an emergency kill switch and explicit state transitions.
+- A durable execution ledger with idempotency keys, an emergency new-entry kill switch and explicit state transitions. Risk-reducing SELL exits, protective stops and cancellation remain available while new BUY entries are locked.
 - One-lot NFO BUY-to-open LIMIT order construction with a ₹1,000–₹2,000 budget ceiling and 90% deployment cap.
 - SELL-to-close only when a fresh broker snapshot confirms a matching long NFO position.
 - Guarded LIMIT-order modification and cancellation.
