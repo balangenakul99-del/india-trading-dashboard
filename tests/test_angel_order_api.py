@@ -11,6 +11,7 @@ from backend.angel_order_api import (
     OrderRejected,
     OrderSubmissionUncertain,
     build_nfo_limit_order,
+    build_nfo_stoploss_sell_order,
 )
 
 
@@ -306,3 +307,78 @@ def test_static_ipv6_comparison_accepts_equivalent_compressed_forms():
         budget=1500, user_confirmed=True,
     )
     assert result["order_id"] == "ANGEL-IPV6-1"
+
+
+
+def test_builds_nfo_broker_stoploss_sell_limit():
+    payload = build_nfo_stoploss_sell_order(
+        contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+        quantity=65,
+    )
+    assert payload["variety"] == "STOPLOSS"
+    assert payload["ordertype"] == "STOPLOSS_LIMIT"
+    assert payload["transactiontype"] == "SELL"
+    assert payload["triggerprice"] == "9.50"
+    assert payload["price"] == "9.40"
+    assert payload["quantity"] == "65"
+
+
+@pytest.mark.parametrize("trigger,limit", [(9.40, 9.50), (9.50, 9.50), (9.53, 9.40)])
+def test_stoploss_rejects_wrong_price_relationship_or_tick(trigger, limit):
+    with pytest.raises(ValueError):
+        build_nfo_stoploss_sell_order(
+            contract=CONTRACT, trigger_price=trigger, limit_price=limit,
+            quantity=65,
+        )
+
+
+def test_stoploss_requires_whole_lots_and_future_expiry():
+    with pytest.raises(ValueError, match="whole number of contract lots"):
+        build_nfo_stoploss_sell_order(
+            contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+            quantity=64,
+        )
+    expired = dict(CONTRACT, expiry=(date.today() - timedelta(days=1)).strftime("%d%b%Y").upper())
+    with pytest.raises(ValueError, match="Expired"):
+        build_nfo_stoploss_sell_order(
+            contract=expired, trigger_price=9.50, limit_price=9.40,
+            quantity=65,
+        )
+
+
+def test_places_stoploss_limit_through_broker_stoploss_variety():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-SL-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    result = api.place_stoploss_limit_order(
+        contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+        quantity=65, user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-SL-1"
+    assert transport.calls[0][1]["variety"] == "STOPLOSS"
+
+
+def test_stoploss_cancel_uses_stoploss_variety():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-SL-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=False,
+    )
+    api.cancel_order(order_id="ANGEL-SL-1", variety="STOPLOSS", user_confirmed=True)
+    assert transport.calls[0][1] == {"variety": "STOPLOSS", "orderid": "ANGEL-SL-1"}
