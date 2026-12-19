@@ -249,7 +249,7 @@ def page_dashboard():
         )
 
     st.divider()
-    st.caption("PAPER MODE ONLY • No live order placement • Verify prices independently before making any financial decision.")
+    st.caption("Market research only • No order placement from this market overview.")
 
 @st.fragment(run_every="60s")
 def page_scanner():
@@ -414,71 +414,6 @@ def page_time_machine():
         st.caption("Bootstrap resamples the observed trades with replacement; it does not create independent market sessions or prove future performance. Yahoo intraday history is limited and data quality may vary.")
         st.download_button("Download trade results CSV", trades.to_csv(index=False), "time_machine_trades.csv", "text/csv")
 
-def page_paper():
-    st.subheader("Paper trader · live mark-to-market")
-    st.caption("Paper-only journal. Open positions are re-marked every 15 seconds from the latest available Yahoo candle. Stop/target exits are simulated at the observed candle close; this is not a guaranteed fill. Session records may be lost when the app restarts.")
-    if "paper_trades" not in st.session_state:
-        st.session_state.paper_trades = []
-    with st.form("paper_form"):
-        symbol = st.text_input("Symbol", "RELIANCE").upper()
-        entry = st.number_input("Entry (₹)", min_value=0.01, value=1000.0)
-        stop = st.number_input("Stop (₹)", min_value=0.0, value=990.0)
-        target = st.number_input("Target (₹)", min_value=0.0, value=1020.0)
-        qty = st.number_input("Quantity", min_value=1, value=1, step=1)
-        submitted = st.form_submit_button("Add paper trade")
-    if submitted:
-        if not stop < entry < target:
-            st.error("For a long trade, require stop < entry < target.")
-        else:
-            st.session_state.paper_trades.append({"Symbol": symbol, "Entry": entry, "Stop": stop,
-                "Target": target, "Qty": int(qty), "Status": "OPEN", "Exit": None,
-                "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).isoformat(),
-                "Closed at": ""})
-            st.success("Paper trade added.")
-    render_paper_trade_book()
-
-@st.fragment(run_every="15s")
-def render_paper_trade_book():
-    if st.session_state.paper_trades:
-        for i, trade in enumerate(st.session_state.paper_trades):
-            with st.expander(f"{trade['Symbol']} — {trade['Status']}"):
-                st.write(trade)
-                if trade["Status"] == "OPEN":
-                    d = load_data(trade["Symbol"], "1d", "1m")
-                    quote = float(d.Close.iloc[-1]) if not d.empty else None
-                    if quote is not None:
-                        trade["Mark"] = quote
-                        pnl = (quote - float(trade["Entry"])) * int(trade["Qty"])
-                        st.metric("Latest available price", f"₹{quote:.2f}", f"{pnl:+,.2f} unrealised P/L")
-                        # Close only on an observed candle close crossing the level.
-                        # If a candle gaps beyond a level, the observed close is used.
-                        opened_at = pd.to_datetime(trade.get("Opened at"), errors="coerce")
-                        candle_is_newer_than_entry = pd.notna(opened_at) and d.index[-1] > opened_at
-                        reason = ""
-                        if candle_is_newer_than_entry:
-                            reason = "Stop triggered on observed close" if quote <= float(trade["Stop"]) else (
-                                "Target triggered on observed close" if quote >= float(trade["Target"]) else "")
-                        if reason:
-                            trade["Status"] = "CLOSED"
-                            trade["Exit"] = quote
-                            trade["Exit reason"] = reason
-                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
-                            st.warning(f"Paper exit recorded: {reason} at ₹{quote:.2f}.")
-                        elif not candle_is_newer_than_entry:
-                            st.caption("Waiting for a price candle newer than this paper entry before automatic stop/target checks.")
-                        else:
-                            st.caption(f"Latest candle: {d.index[-1].strftime('%d %b %I:%M %p IST')}")
-                    if trade["Status"] == "OPEN" and st.button("Close at latest available price", key=f"close_{i}"):
-                        if quote is not None:
-                            trade["Status"] = "CLOSED"
-                            trade["Exit"] = quote
-                            trade["Exit reason"] = "Manual paper close"
-                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
-                            st.rerun()
-        st.download_button("Download paper journal CSV",
-            pd.DataFrame(st.session_state.paper_trades).to_csv(index=False),
-            "paper_journal.csv", "text/csv")
-    
 @st.fragment(run_every="15s")
 def page_alerts():
     st.subheader("Live price alert monitor · auto-refresh")
@@ -1271,12 +1206,12 @@ def page_fno():
     render_yahoo_live_quotes()
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
     st.subheader("F&O Desk — Futures and Options")
-    st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No live order placement.")
-    futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab, auto_tab = st.tabs(
-        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "Angel One Auto Paper"])
+    st.warning("Research and contract analysis only. Live order routing is being built and remains locked.")
+    futures_tab, chain_tab, strategy_tab, angel_tab, live_tab = st.tabs(
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "Angel One Live Data", "Live Execution"])
 
-    with auto_tab:
-        st.caption("Angel One quote-backed local paper engine. It requires an active read-only Angel One session; it does not place broker orders. For MegaBull option LTPs, 1,000-scenario ranking and the virtual order monitor, use AI Scenario Lab.")
+    with live_tab:
+        st.caption("Angel One live F&O readiness workspace. It monitors verified market data and broker readiness; live order placement remains locked until all execution and recovery controls pass.")
         page_auto_fno(load_data, angel_instrument_master, angel_full_quotes)
 
     with angel_tab:
@@ -1401,45 +1336,6 @@ def page_fno():
         else:
             st.info("Enter valid values in the strategy legs table to calculate expiry payoff.")
 
-    with paper_tab:
-        st.markdown("#### F&O paper positions")
-        st.caption("Session-only simulation. Download your journal regularly; hosted session data may be lost on restart or sleep.")
-        if "fno_paper" not in st.session_state:
-            st.session_state.fno_paper = []
-        with st.form("fno_paper_form"):
-            p1, p2, p3 = st.columns(3)
-            with p1:
-                paper_symbol = st.text_input("Underlying / symbol", "NIFTY").upper()
-                paper_instrument = st.selectbox("Instrument", ["FUT", "CE", "PE"])
-                paper_side = st.selectbox("Position side", ["BUY", "SELL"])
-            with p2:
-                paper_strike = st.number_input("Strike (options; 0 for futures)", min_value=0.0, value=25000.0)
-                paper_entry = st.number_input("Entry premium / price", min_value=0.0, value=100.0)
-                paper_mark = st.number_input("Current mark", min_value=0.0, value=100.0)
-            with p3:
-                paper_lot = st.number_input("Lot size", min_value=1, value=65)
-                paper_lots = st.number_input("Lots", min_value=1, value=1)
-                paper_expiry = st.text_input("Expiry (optional)", "")
-            save_position = st.form_submit_button("Add F&O paper position")
-        if save_position:
-            if paper_instrument == "FUT" and paper_strike != 0:
-                st.warning("For a futures position, set strike to 0.")
-            else:
-                signed = 1 if paper_side == "BUY" else -1
-                units_p = int(paper_lot * paper_lots)
-                st.session_state.fno_paper.append({
-                    "Symbol": paper_symbol, "Instrument": paper_instrument, "Side": paper_side,
-                    "Strike": paper_strike if paper_instrument != "FUT" else None,
-                    "Expiry": paper_expiry, "Entry": paper_entry, "Mark": paper_mark,
-                    "Lot size": int(paper_lot), "Lots": int(paper_lots),
-                    "Unrealised P&L": (paper_mark - paper_entry) * units_p * signed,
-                })
-                st.success("F&O paper position saved in this session.")
-        if st.session_state.fno_paper:
-            book = pd.DataFrame(st.session_state.fno_paper)
-            st.dataframe(book, use_container_width=True, hide_index=True)
-            st.metric("Total marked P&L", money(float(book["Unrealised P&L"].sum())))
-            st.download_button("Download F&O paper journal", book.to_csv(index=False), "fno_paper_journal.csv", "text/csv")
 
 def page_ai_scenario_lab():
     page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior,
