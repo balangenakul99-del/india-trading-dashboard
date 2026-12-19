@@ -21,7 +21,7 @@ The live-execution foundation currently includes:
 The following are still required before live trading can be enabled:
 
 - Connect the Angel One stream research output to a supervised execution worker.
-- Complete broker-side protective stop-loss lifecycle and safe target/exit management. A stop-loss-limit can remain unfilled if the market gaps through its limit price; it is not a guaranteed exit.
+- Complete the protective-order lifecycle and target/OCO management. A broker-hosted NFO STOPLOSS_LIMIT builder exists, but is not yet wired into the UI or validated against the live account. A stop-loss-limit can remain unfilled if the market gaps through its limit price; it is not a guaranteed exit.
 - Include brokerage, statutory charges, spread and slippage in the risk model.
 - Complete crash/restart recovery and single-worker locking tests.
 - Verify the registered static-IP route, account configuration, contract master and order behaviour against the user's live Angel One account.
