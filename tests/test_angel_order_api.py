@@ -1,0 +1,144 @@
+from types import SimpleNamespace
+import json
+
+import pytest
+
+from backend.angel_order_api import (
+    AngelOneOrderAPI,
+    AngelOneSession,
+    LiveOrderBlocked,
+    OrderSubmissionUncertain,
+    build_nfo_limit_order,
+)
+
+
+CONTRACT = {
+    "symbol": "NIFTY2612424000CE",
+    "token": "123456",
+    "expiry": "24DEC2026",
+    "lot_size": 65,
+    "tick_size": 0.05,
+}
+
+
+class KillSwitch:
+    def __init__(self, active=False):
+        self.active = active
+
+    def kill_switch_active(self):
+        return self.active
+
+
+class FakeTransport:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+        self.calls = []
+
+    def post_order(self, path, payload, headers):
+        self.calls.append((path, payload, headers))
+        if self.error:
+            raise self.error
+        return self.response
+
+
+def session():
+    return AngelOneSession(
+        api_key="api", client_code="client", jwt_token="jwt",
+        client_local_ip="192.0.2.10", client_public_ip="2001:db8::1",
+        mac_address="00:11:22:33:44:55",
+    )
+
+
+def valid_payload():
+    return build_nfo_limit_order(
+        contract=CONTRACT, side="BUY", price=10.00, budget=1500
+    )
+
+
+def test_builds_one_lot_nfo_limit_order_within_budget():
+    payload = valid_payload()
+    assert payload["exchange"] == "NFO"
+    assert payload["ordertype"] == "LIMIT"
+    assert payload["quantity"] == "65"
+    assert payload["transactiontype"] == "BUY"
+
+
+def test_rejects_budget_excess():
+    with pytest.raises(ValueError, match="90% budget cap"):
+        build_nfo_limit_order(
+            contract=CONTRACT, side="BUY", price=21.00, budget=1500
+        )
+
+
+def test_rejects_wrong_tick_size():
+    with pytest.raises(ValueError, match="tick size"):
+        build_nfo_limit_order(
+            contract=CONTRACT, side="BUY", price=10.03, budget=1500
+        )
+
+
+def test_rejects_sell_and_non_option_contracts():
+    with pytest.raises(ValueError, match="BUY-to-open"):
+        build_nfo_limit_order(
+            contract=CONTRACT, side="SELL", price=10, budget=1500
+        )
+    invalid = dict(CONTRACT, symbol="NIFTY-EQ")
+    with pytest.raises(ValueError, match="index-option"):
+        build_nfo_limit_order(
+            contract=invalid, side="BUY", price=10, budget=1500
+        )
+
+
+def test_live_disabled_by_default_never_calls_transport():
+    transport = FakeTransport()
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=False,
+    )
+    with pytest.raises(LiveOrderBlocked, match="disabled"):
+        api.place_limit_order(valid_payload(), user_confirmed=True)
+    assert transport.calls == []
+
+
+def test_kill_switch_and_missing_confirmation_block_submission():
+    transport = FakeTransport()
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=True,
+    )
+    with pytest.raises(LiveOrderBlocked, match="kill switch"):
+        api.place_limit_order(valid_payload(), user_confirmed=True)
+    api.kill_switch = KillSwitch(False)
+    with pytest.raises(LiveOrderBlocked, match="confirmation"):
+        api.place_limit_order(valid_payload())
+    assert transport.calls == []
+
+
+def test_successful_response_returns_broker_order_id():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-123"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    result = api.place_limit_order(valid_payload(), user_confirmed=True)
+    assert result["order_id"] == "ANGEL-123"
+    assert len(transport.calls) == 1
+
+
+def test_transport_error_is_uncertain_and_never_retried():
+    transport = FakeTransport(error=TimeoutError("simulated timeout"))
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    with pytest.raises(OrderSubmissionUncertain, match="Reconcile"):
+        api.place_limit_order(valid_payload(), user_confirmed=True)
+    assert len(transport.calls) == 1
