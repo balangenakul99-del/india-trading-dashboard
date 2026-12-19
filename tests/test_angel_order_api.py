@@ -233,3 +233,49 @@ def test_live_sell_limit_order_sends_sell_transaction_type():
     )
     assert result["order_id"] == "ANGEL-SELL-123"
     assert transport.calls[0][1]["transactiontype"] == "SELL"
+
+
+
+def test_cancel_is_allowed_with_kill_switch_on_and_routing_disabled():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-CANCEL-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=False,
+    )
+    result = api.cancel_order(order_id="ANGEL-CANCEL-1", user_confirmed=True)
+    assert result["order_id"] == "ANGEL-CANCEL-1"
+    path, payload, _headers = transport.calls[0]
+    assert path.endswith("/cancelOrder")
+    assert payload == {"variety": "NORMAL", "orderid": "ANGEL-CANCEL-1"}
+
+
+def test_modify_requires_live_gate_and_uses_verified_contract_fields():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-MODIFY-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    result = api.modify_limit_order(
+        order_id="ANGEL-MODIFY-1", contract=CONTRACT, side="BUY",
+        price=10.05, quantity=65, budget=1500, user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-MODIFY-1"
+    path, payload, _headers = transport.calls[0]
+    assert path.endswith("/modifyOrder")
+    assert payload["orderid"] == "ANGEL-MODIFY-1"
+    assert payload["quantity"] == "65"
+    assert payload["price"] == "10.05"
