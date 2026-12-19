@@ -399,7 +399,8 @@ def test_stoploss_requires_live_gate_kill_switch_off_and_confirmation():
     )
     args = dict(
         contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
-        quantity=65,
+        quantity=65, reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
     )
     with pytest.raises(LiveOrderBlocked, match="kill switch"):
         api.place_stoploss_limit_order(**args, user_confirmed=True)
