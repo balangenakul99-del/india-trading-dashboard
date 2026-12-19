@@ -131,13 +131,16 @@ class ExecutionLedger:
 
     def create_intent(self, *, idempotency_key: str, mode: str, instrument: str,
                       side: str, quantity: int, order_type: str,
-                      limit_price: Optional[float] = None) -> dict:
+                      limit_price: Optional[float] = None,
+                      allow_live: bool = False) -> dict:
         values = [idempotency_key, instrument, order_type]
         if any(not isinstance(v, str) or not v.strip() for v in values):
             raise ValueError("Idempotency key, instrument and order type are required.")
         mode, side = str(mode).upper(), str(side).upper()
-        if mode != "PAPER" or side not in {"BUY", "SELL"}:
-            raise ValueError("Only paper intents are permitted; live order intent is disabled.")
+        if mode not in {"PAPER", "LIVE"} or side not in {"BUY", "SELL"}:
+            raise ValueError("Order mode or side is invalid.")
+        if mode == "LIVE" and allow_live is not True:
+            raise ValueError("Live order intent requires the explicit live-execution gate.")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("Quantity must be a positive integer.")
         if limit_price is not None and (isinstance(limit_price, bool) or not isinstance(limit_price, (int, float)) or limit_price <= 0):
