@@ -1,4 +1,4 @@
-"""Fail-closed risk policy for paper-only long index-option trades."""
+"""Fail-closed risk policy for long index-option entries."""
 from datetime import datetime, time
 from math import isfinite
 from zoneinfo import ZoneInfo
@@ -41,7 +41,7 @@ def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
     """
     reasons = []
     try:
-        cap = _number(capital, "Simulation capital")
+        cap = _number(capital, "Capital")
         deploy = _number(deployment_fraction, "Deployment fraction")
     except ValueError as exc:
         cap, deploy = 0.0, 0.0
@@ -73,7 +73,7 @@ def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
         if positions < 0:
             raise ValueError
         if positions >= MAX_OPEN_POSITIONS:
-            reasons.append("An open paper position already exists; no additional position is allowed.")
+            reasons.append("An open NFO position already exists; no additional position is allowed.")
     except (ValueError, TypeError, OverflowError):
         reasons.append("Open-position count is invalid.")
     if not exchange_timestamp_verified:
