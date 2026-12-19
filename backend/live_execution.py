@@ -23,12 +23,21 @@ from backend.nse_session import is_verified_fno_session
 class LiveExecutionCoordinator:
     """Persist one live order intent and submit it at most once."""
 
-    def __init__(self, *, ledger: ExecutionLedger, order_api: AngelOneOrderAPI, account_api=None):
+    def __init__(
+        self, *, ledger: ExecutionLedger, order_api: AngelOneOrderAPI,
+        account_api=None, session_verifier=is_verified_fno_session,
+    ):
         self.ledger = ledger
         self.order_api = order_api
         self.account_api = account_api
+        self.session_verifier = session_verifier
 
     def _verify_account_capacity(self, *, order_payload: dict) -> dict:
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        if not self.session_verifier(now):
+            raise LiveOrderBlocked(
+                "NSE F&O regular session is not verified; no live order was sent."
+            )
         if self.account_api is None:
             raise LiveOrderBlocked("Verified Angel One account snapshots are required before live entry.")
         try:
