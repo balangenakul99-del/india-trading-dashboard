@@ -317,8 +317,8 @@ class AngelOneOrderAPI:
 
     def place_stoploss_limit_order(
         self, *, contract: Mapping, trigger_price: float, limit_price: float,
-        quantity: int, product_type: str = "INTRADAY",
-        user_confirmed: bool = False,
+        quantity: int, reference_ltp: float, reference_quote_at: str,
+        product_type: str = "INTRADAY", user_confirmed: bool = False,
     ) -> dict:
         """Place a confirmed broker-hosted NFO SELL stop-loss-limit order."""
         if not self.live_enabled:
@@ -330,6 +330,8 @@ class AngelOneOrderAPI:
         payload = build_nfo_stoploss_sell_order(
             contract=contract, trigger_price=trigger_price,
             limit_price=limit_price, quantity=quantity,
+            reference_ltp=reference_ltp,
+            reference_quote_at=reference_quote_at,
             product_type=product_type,
         )
         return self._post_order_action(PLACE_ORDER_PATH, payload)
