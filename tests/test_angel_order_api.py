@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from datetime import date, timedelta
 import json
 
 import pytest
@@ -143,3 +144,11 @@ def test_transport_error_is_uncertain_and_never_retried():
     with pytest.raises(OrderSubmissionUncertain, match="Reconcile"):
         api.place_limit_order(valid_payload(), user_confirmed=True)
     assert len(transport.calls) == 1
+
+
+def test_rejects_expired_contract():
+    expired = dict(CONTRACT, expiry=date.today() - timedelta(days=1))
+    with pytest.raises(ValueError, match="Expired"):
+        build_nfo_limit_order(
+            contract=expired, side="BUY", price=10, budget=1500
+        )
