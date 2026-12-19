@@ -158,12 +158,14 @@ class LiveExecutionCoordinator:
                 filled = max(filled, sum(int(float(t.get("fillsize") or 0)) for t in matching_trades))
             if status_text in {"complete", "completed", "filled"} or filled >= int(intent["quantity"]):
                 target = "FILLED"
+            elif filled > 0:
+                # A cancelled/rejected order may still have partial executions
+                # and therefore leave a real open position to manage.
+                target = "PARTIALLY_FILLED"
             elif status_text in {"cancelled", "canceled"}:
                 target = "CANCELLED"
             elif status_text == "rejected":
                 target = "REJECTED"
-            elif filled > 0:
-                target = "PARTIALLY_FILLED"
             else:
                 target = "ACKNOWLEDGED"
 
