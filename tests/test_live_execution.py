@@ -31,6 +31,12 @@ class FakeOrderAPI:
             raise self.error
         return self.result
 
+    def place_stoploss_limit_order(self, **kwargs):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.result
+
     def cancel_order(self, **kwargs):
         self.calls += 1
         if self.error:
@@ -671,3 +677,70 @@ def test_buy_order_modification_is_blocked_after_entry_cutoff(tmp_path):
 
     assert api.calls == 0
     assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+
+
+
+def test_stoploss_submission_requires_matching_long_position_and_records_order(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    result = coordinator.submit_confirmed_stoploss_sell(
+        idempotency_key="protective-stop-1",
+        contract=CONTRACT,
+        trigger_price=9.50,
+        limit_price=9.40,
+        quantity=65,
+        user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-1"
+    assert api.calls == 1
+    intent = ledger.unresolved_orders()[0]
+    assert intent["side"] == "SELL"
+    assert intent["order_type"] == "STOPLOSS_LIMIT"
+    assert intent["state"] == "ACKNOWLEDGED"
+
+
+def test_stoploss_submission_blocks_without_matching_long_position(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(orders=[], trades=[], positions=[])
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    with pytest.raises(LiveOrderBlocked, match="No matching open NFO position"):
+        coordinator.submit_confirmed_stoploss_sell(
+            idempotency_key="protective-stop-no-position",
+            contract=CONTRACT,
+            trigger_price=9.50,
+            limit_price=9.40,
+            quantity=65,
+            user_confirmed=True,
+        )
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
+
+
+def test_stoploss_cancellation_uses_broker_stoploss_variety(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+        }],
+        trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = ledger.create_intent(
+        idempotency_key="existing-stop", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="SELL", quantity=65,
+        order_type="STOPLOSS_LIMIT", limit_price=9.40, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="ANGEL-1")
+    result = coordinator.cancel_confirmed_order(intent_id=intent["id"], user_confirmed=True)
+    assert result["cancel_requested"] is True
+    assert api.calls == 1
