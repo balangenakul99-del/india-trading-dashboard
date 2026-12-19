@@ -136,3 +136,30 @@ def test_open_paper_position_stop_is_managed_without_underlying_candles(tmp_path
     assert status.startswith("Closed simulated")
     assert trades.iloc[0]["status"] == "CLOSED"
     assert trades.iloc[0]["exit_reason"] == "Premium stop"
+
+
+
+def test_cycle_requires_connected_stream_even_with_verified_exchange_bars(monkeypatch):
+    captured = {}
+
+    def fake_process(*args, **kwargs):
+        captured.update(kwargs)
+        return "Entry blocked: WebSocket disconnected."
+
+    monkeypatch.setattr(auto_fno, "_verified_exchange_candles", lambda *args, **kwargs: True)
+    monkeypatch.setattr(auto_fno, "process_option_bar", fake_process)
+    import backend.nse_session as nse_session
+    monkeypatch.setattr(nse_session, "is_verified_fno_session", lambda value: True)
+
+    result = auto_fno.run_auto_paper_cycle(
+        "NIFTY", "98765", object(),
+        lambda *args: (_ for _ in ()).throw(AssertionError("Yahoo fallback should not be used")),
+        lambda *args: [],
+        "api", "client", "jwt",
+        stream_connected=False,
+        exchange_candles=object(),
+    )
+    assert result.startswith("Market WebSocket disconnected")
+    assert captured["underlying_timestamp_verified"] is False
+    assert captured["trading_session_verified"] is True
+    assert captured["candles_are_completed"] is True
