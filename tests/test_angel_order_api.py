@@ -427,3 +427,48 @@ def test_stoploss_rejects_trigger_at_or_above_reference_ltp():
             quantity=65, reference_ltp=10.00,
             reference_quote_at=datetime.now().astimezone().isoformat(),
         )
+
+
+
+def test_protective_stoploss_is_allowed_when_entry_kill_switch_is_on():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-SL-KILL-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=True,
+    )
+    result = api.place_stoploss_limit_order(
+        contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+        quantity=65, reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
+        user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-SL-KILL-1"
+    assert len(transport.calls) == 1
+
+
+def test_position_closing_sell_limit_is_allowed_when_entry_kill_switch_is_on():
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-EXIT-KILL-1"},
+        }).encode(),
+    )
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=True,
+    )
+    result = api.place_limit_order(
+        contract=CONTRACT, side="SELL", price=12.00,
+        quantity=65, user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-EXIT-KILL-1"
+    assert transport.calls[0][1]["transactiontype"] == "SELL"
