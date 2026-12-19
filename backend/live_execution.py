@@ -15,6 +15,7 @@ from backend.angel_order_api import (
     OrderRejected,
     OrderSubmissionUncertain,
     build_nfo_limit_order,
+    build_nfo_stoploss_sell_order,
 )
 from backend.execution_safety import ExecutionLedger
 from backend.nse_session import is_verified_fno_entry_window, is_verified_fno_session
@@ -312,21 +313,33 @@ class LiveExecutionCoordinator:
         self, *, intent: dict, contract: dict, side: str, price: float,
         budget: float | None, quantity: int, product_type: str,
         account_preflight: dict,
+        order_type: str = "LIMIT",
+        trigger_price: float | None = None,
     ) -> dict:
         self.ledger.transition(
             intent["id"], "SUBMITTING", event_type="BROKER_SUBMISSION_STARTED",
-            detail={"exchange": "NFO", "order_type": "LIMIT", "side": side},
+            detail={"exchange": "NFO", "order_type": order_type, "side": side, "trigger_price": trigger_price},
         )
         try:
-            result = self.order_api.place_limit_order(
-                contract=contract,
-                side=side,
-                price=price,
-                budget=budget,
-                quantity=quantity,
-                product_type=product_type,
-                user_confirmed=True,
-            )
+            if order_type == "STOPLOSS_LIMIT":
+                result = self.order_api.place_stoploss_limit_order(
+                    contract=contract,
+                    trigger_price=trigger_price,
+                    limit_price=price,
+                    quantity=quantity,
+                    product_type=product_type,
+                    user_confirmed=True,
+                )
+            else:
+                result = self.order_api.place_limit_order(
+                    contract=contract,
+                    side=side,
+                    price=price,
+                    budget=budget,
+                    quantity=quantity,
+                    product_type=product_type,
+                    user_confirmed=True,
+                )
         except OrderSubmissionUncertain as exc:
             self.ledger.transition(
                 intent["id"], "UNKNOWN",
@@ -401,6 +414,8 @@ class LiveExecutionCoordinator:
         )
         if intent is None or intent["state"] not in {"ACKNOWLEDGED", "PARTIALLY_FILLED"}:
             raise LiveOrderBlocked("Only a known acknowledged/part-filled order can be modified.")
+        if intent.get("order_type") != "LIMIT":
+            raise LiveOrderBlocked("Only NORMAL LIMIT orders can be modified; cancel and replace protective orders explicitly.")
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
         if intent["side"] == "BUY" and not self.entry_window_verifier(now):
             raise LiveOrderBlocked("BUY-order modifications are blocked after the 15:15 IST entry cutoff.")
@@ -565,8 +580,9 @@ class LiveExecutionCoordinator:
             broker_order_id=order_id,
         )
         try:
+            variety = "STOPLOSS" if intent.get("order_type") == "STOPLOSS_LIMIT" else "NORMAL"
             result = self.order_api.cancel_order(
-                order_id=order_id, user_confirmed=True
+                order_id=order_id, variety=variety, user_confirmed=True
             )
         except Exception as exc:
             self.ledger.transition(
@@ -659,3 +675,56 @@ class LiveExecutionCoordinator:
             budget=None, quantity=int(payload["quantity"]),
             product_type=product_type, account_preflight=account_preflight,
         )
+
+    def submit_confirmed_stoploss_sell(
+        self,
+        *,
+        idempotency_key: str,
+        contract: dict,
+        trigger_price: float,
+        limit_price: float,
+        quantity: int,
+        product_type: str = "INTRADAY",
+        user_confirmed: bool = False,
+    ) -> dict:
+        """Attach a broker-hosted stop-loss-limit SELL to an existing long NFO position."""
+        if user_confirmed is not True:
+            raise LiveOrderBlocked("Explicit confirmation for this exact protective stop-loss is required.")
+        self._validate_master_contract(contract, require_fresh_candidate=False)
+        payload = build_nfo_stoploss_sell_order(
+            contract=contract,
+            trigger_price=trigger_price,
+            limit_price=limit_price,
+            quantity=quantity,
+            product_type=product_type,
+        )
+        account_preflight = self._verify_exit_capacity(
+            contract=contract, quantity=int(payload["quantity"])
+        )
+        intent = self.ledger.create_intent(
+            idempotency_key=idempotency_key,
+            mode="LIVE",
+            instrument=payload["tradingsymbol"],
+            side="SELL",
+            quantity=int(payload["quantity"]),
+            order_type="STOPLOSS_LIMIT",
+            limit_price=float(payload["price"]),
+            allow_live=True,
+        )
+        if intent["state"] != "CREATED":
+            raise LiveOrderBlocked(
+                f"Protective stop-loss intent {intent['id']} is already {intent['state']}; reconcile it first."
+            )
+        return self._submit_intent(
+            intent=intent,
+            contract=contract,
+            side="SELL",
+            price=limit_price,
+            budget=None,
+            quantity=int(payload["quantity"]),
+            product_type=product_type,
+            account_preflight=account_preflight,
+            order_type="STOPLOSS_LIMIT",
+            trigger_price=trigger_price,
+        )
+
