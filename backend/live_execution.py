@@ -206,57 +206,76 @@ class LiveExecutionCoordinator:
             "rms_available_cash": rms.get("availablecash"),
         }
 
-    def submit_confirmed_limit_buy(
-        self,
-        *,
-        idempotency_key: str,
-        contract: dict,
-        price: float,
-        budget: float,
-        product_type: str = "INTRADAY",
-        user_confirmed: bool = False,
+    def _verify_exit_capacity(self, *, contract: dict, quantity: int) -> dict:
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        if not self.session_verifier(now):
+            raise LiveOrderBlocked(
+                "NSE F&O regular session is not verified; no live exit order was sent."
+            )
+        if self.account_api is None:
+            raise LiveOrderBlocked("Verified Angel One account snapshots are required before live exit.")
+        try:
+            orders = self.account_api.get_order_book()
+            positions = self.account_api.get_positions()
+            rms = self.account_api.get_rms()
+        except Exception as exc:
+            raise LiveOrderBlocked("Angel One exit preflight failed; no order was sent.") from exc
+        if not isinstance(orders, list) or not isinstance(positions, list) or not isinstance(rms, dict):
+            raise LiveOrderBlocked("Angel One exit preflight returned invalid data.")
+
+        terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
+        for order in orders:
+            if not isinstance(order, dict):
+                raise LiveOrderBlocked("Angel One order book contains an invalid row.")
+            if str(order.get("exchange", "")).upper() == "NFO":
+                status = str(order.get("orderstatus") or order.get("status") or "").strip().lower()
+                if status not in terminal:
+                    raise LiveOrderBlocked("An unresolved NFO broker order exists; reconcile it before exit.")
+
+        symbol = str(contract.get("symbol", "")).strip().upper()
+        matching_positions = [
+            row for row in positions
+            if isinstance(row, dict)
+            and str(row.get("exchange", "")).upper() == "NFO"
+            and str(row.get("tradingsymbol", row.get("symbol", ""))).strip().upper() == symbol
+        ]
+        if not matching_positions:
+            raise LiveOrderBlocked("No matching open NFO position exists to close.")
+        net_quantity = 0.0
+        for row in matching_positions:
+            try:
+                net_quantity += float(row.get("netqty"))
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise LiveOrderBlocked("The matching NFO position has an unknown net quantity.") from exc
+        if not isfinite(net_quantity) or net_quantity <= 0 or quantity > net_quantity:
+            raise LiveOrderBlocked("SELL quantity exceeds the verified long NFO position.")
+
+        timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
+        for snapshot_type, payload in (("orders", orders), ("positions", positions), ("rms", rms)):
+            self.ledger.record_broker_observation(
+                snapshot_type=snapshot_type,
+                source_timestamp=timestamp,
+                payload=payload,
+                verified=True,
+            )
+        return {"open_net_quantity": net_quantity, "sell_quantity": quantity}
+
+    def _submit_intent(
+        self, *, intent: dict, contract: dict, side: str, price: float,
+        budget: float | None, quantity: int, product_type: str,
+        account_preflight: dict,
     ) -> dict:
-        if user_confirmed is not True:
-            raise LiveOrderBlocked(
-                "Explicit confirmation for this exact live order is required."
-            )
-
-        # Validate fully before recording or attempting any broker submission.
-        payload = build_nfo_limit_order(
-            contract=contract,
-            side="BUY",
-            price=price,
-            budget=budget,
-            product_type=product_type,
-        )
-        account_preflight = self._verify_account_capacity(order_payload=payload)
-        intent = self.ledger.create_intent(
-            idempotency_key=idempotency_key,
-            mode="LIVE",
-            instrument=payload["tradingsymbol"],
-            side="BUY",
-            quantity=int(payload["quantity"]),
-            order_type="LIMIT",
-            limit_price=float(payload["price"]),
-            allow_live=True,
-        )
-
-        # A replay after a crash/timeout must never resubmit an unresolved order.
-        if intent["state"] != "CREATED":
-            raise LiveOrderBlocked(
-                f"Intent {intent['id']} is already {intent['state']}; reconcile it first."
-            )
-
         self.ledger.transition(
             intent["id"], "SUBMITTING", event_type="BROKER_SUBMISSION_STARTED",
-            detail={"exchange": "NFO", "order_type": "LIMIT"},
+            detail={"exchange": "NFO", "order_type": "LIMIT", "side": side},
         )
         try:
             result = self.order_api.place_limit_order(
                 contract=contract,
-                side="BUY",
+                side=side,
                 price=price,
                 budget=budget,
+                quantity=quantity,
                 product_type=product_type,
                 user_confirmed=True,
             )
@@ -282,8 +301,6 @@ class LiveExecutionCoordinator:
             )
             raise
         except Exception as exc:
-            # A definite broker rejection is terminal. Unexpected failures are
-            # conservatively UNKNOWN because the request may have crossed the wire.
             self.ledger.transition(
                 intent["id"], "UNKNOWN",
                 event_type="BROKER_RESPONSE_ERROR",
@@ -307,4 +324,88 @@ class LiveExecutionCoordinator:
             broker_order_id=order_id,
             detail={"broker_status": str(result.get("status", "SUBMITTED"))},
         )
-        return {"intent_id": intent["id"], "account_preflight": account_preflight, **result}
+        return {
+            "intent_id": intent["id"],
+            "account_preflight": account_preflight,
+            **result,
+        }
+
+    def submit_confirmed_limit_buy(
+        self,
+        *,
+        idempotency_key: str,
+        contract: dict,
+        price: float,
+        budget: float,
+        product_type: str = "INTRADAY",
+        user_confirmed: bool = False,
+    ) -> dict:
+        if user_confirmed is not True:
+            raise LiveOrderBlocked(
+                "Explicit confirmation for this exact live order is required."
+            )
+        payload = build_nfo_limit_order(
+            contract=contract, side="BUY", price=price,
+            budget=budget, product_type=product_type,
+        )
+        account_preflight = self._verify_account_capacity(order_payload=payload)
+        intent = self.ledger.create_intent(
+            idempotency_key=idempotency_key,
+            mode="LIVE",
+            instrument=payload["tradingsymbol"],
+            side="BUY",
+            quantity=int(payload["quantity"]),
+            order_type="LIMIT",
+            limit_price=float(payload["price"]),
+            allow_live=True,
+        )
+        if intent["state"] != "CREATED":
+            raise LiveOrderBlocked(
+                f"Intent {intent['id']} is already {intent['state']}; reconcile it first."
+            )
+        return self._submit_intent(
+            intent=intent, contract=contract, side="BUY", price=price,
+            budget=budget, quantity=int(payload["quantity"]),
+            product_type=product_type, account_preflight=account_preflight,
+        )
+
+    def submit_confirmed_limit_sell(
+        self,
+        *,
+        idempotency_key: str,
+        contract: dict,
+        price: float,
+        quantity: int,
+        product_type: str = "INTRADAY",
+        user_confirmed: bool = False,
+    ) -> dict:
+        if user_confirmed is not True:
+            raise LiveOrderBlocked(
+                "Explicit confirmation for this exact live exit is required."
+            )
+        payload = build_nfo_limit_order(
+            contract=contract, side="SELL", price=price,
+            quantity=quantity, product_type=product_type,
+        )
+        account_preflight = self._verify_exit_capacity(
+            contract=contract, quantity=int(payload["quantity"])
+        )
+        intent = self.ledger.create_intent(
+            idempotency_key=idempotency_key,
+            mode="LIVE",
+            instrument=payload["tradingsymbol"],
+            side="SELL",
+            quantity=int(payload["quantity"]),
+            order_type="LIMIT",
+            limit_price=float(payload["price"]),
+            allow_live=True,
+        )
+        if intent["state"] != "CREATED":
+            raise LiveOrderBlocked(
+                f"Exit intent {intent['id']} is already {intent['state']}; reconcile it first."
+            )
+        return self._submit_intent(
+            intent=intent, contract=contract, side="SELL", price=price,
+            budget=None, quantity=int(payload["quantity"]),
+            product_type=product_type, account_preflight=account_preflight,
+        )
