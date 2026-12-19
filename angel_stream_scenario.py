@@ -13,6 +13,7 @@ from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows
 from backend.angel_stream import classify_tick_freshness
 from backend.fno_engine import evaluate_fno_setup
 from backend.nse_session import is_verified_fno_session
+from backend.account_snapshot import summarize_account_snapshot
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -85,39 +86,18 @@ def render_angel_stream_fno_research(load_data):
                 account_snapshot = st.session_state.get("angel_account_snapshot")
                 if not account_snapshot:
                     raise ValueError("Refresh the read-only Angel One account snapshot before analysing entries.")
-                snapshot_time = datetime.fromisoformat(account_snapshot["captured_at"])
-                snapshot_age = (now - snapshot_time.astimezone(IST)).total_seconds() if snapshot_time.tzinfo else float("inf")
-                if snapshot_age < -2 or snapshot_age > 30:
-                    raise ValueError("Angel One account snapshot is stale or from the future. Refresh order book, positions and RMS.")
-                positions = account_snapshot.get("positions")
-                orders = account_snapshot.get("orders")
-                rms = account_snapshot.get("rms")
-                if not isinstance(positions, list) or not isinstance(orders, list) or not isinstance(rms, dict):
-                    raise ValueError("Angel One account snapshot is incomplete.")
-                available_cash = float(rms.get("availablecash"))
-                if not math.isfinite(available_cash) or available_cash < 1000:
+                account_summary = summarize_account_snapshot(account_snapshot, now=now)
+                positions = account_snapshot["positions"]
+                orders = account_snapshot["orders"]
+                available_cash = account_summary["available_cash"]
+                if available_cash < 1000:
                     raise ValueError("Angel One available cash is below the ₹1,000 minimum strategy budget.")
                 effective_budget = min(float(budget), 2000.0, available_cash / 1.05)
                 if effective_budget < 1000:
                     raise ValueError("Available cash after the 5% reserve is below ₹1,000.")
-                open_positions = 0
-                for position in positions:
-                    if not isinstance(position, dict):
-                        raise ValueError("Angel One position snapshot contains an invalid row.")
-                    if str(position.get("exchange", "")).upper() == "NFO":
-                        net_quantity = float(position.get("netqty") or 0)
-                        if not math.isfinite(net_quantity):
-                            raise ValueError("Angel One NFO position quantity is invalid.")
-                        if net_quantity != 0:
-                            open_positions += 1
-                terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
-                for order in orders:
-                    if not isinstance(order, dict):
-                        raise ValueError("Angel One order snapshot contains an invalid row.")
-                    if str(order.get("exchange", "")).upper() == "NFO":
-                        status = str(order.get("orderstatus") or order.get("status") or "").lower()
-                        if status not in terminal:
-                            raise ValueError("An NFO broker order is pending. Reconcile it before considering another entry.")
+                open_positions = len(account_summary["open_positions"])
+                if account_summary["pending_orders"]:
+                    raise ValueError("An NFO broker order is pending. Reconcile it before considering another entry.")
                 index_tick = fresh_index_tick(ticks, underlying, now=now)
                 option_rows, rejected = fresh_option_rows(
                     master, ticks, underlying, expiry, now=now
