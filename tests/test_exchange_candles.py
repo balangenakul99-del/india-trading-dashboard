@@ -109,3 +109,18 @@ def test_volume_is_not_attributed_across_missing_candle_intervals():
     bars = agg.completed_bars(1, "99926000", now=datetime(2026, 12, 15, 10, 15, 1, tzinfo=IST))
     assert len(bars) == 2
     assert bars["Volume"].tolist() == [0, 0]
+
+
+
+def test_mismatched_exchange_timestamp_fields_are_rejected():
+    agg = ExchangeCandleAggregator()
+    now = datetime(2026, 12, 15, 10, 0, 21, tzinfo=IST)
+    item = tick(20, 100, 1)
+    item["exchange_timestamp"] = "2026-12-15T10:00:21+05:30"
+    assert not agg.add_tick(item, now=now)
+
+
+def test_negative_sequence_is_rejected():
+    agg = ExchangeCandleAggregator()
+    now = datetime(2026, 12, 15, 10, 0, 21, tzinfo=IST)
+    assert not agg.add_tick(tick(20, 100, -1), now=now)
