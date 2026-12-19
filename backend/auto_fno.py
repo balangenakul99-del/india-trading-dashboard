@@ -307,7 +307,8 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
                        stop_pct=30.0, target_pct=50.0,
                        underlying_timestamp_verified=False,
                        trading_session_verified=False,
-                       selected_contract_token=None, now=None):
+                       selected_contract_token=None, now=None,
+                       candles_are_completed=False):
     """Manage an open simulated option first; fail closed on every new entry."""
     cfg = get_config()
     if not cfg:
@@ -343,8 +344,12 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
     if candles is not None and not candles.empty and len(candles) >= 35:
         metrics = _metrics(candles)
         if len(metrics) >= 3:
-            candidate_bar = metrics.iloc[-2]
-            candidate_previous = metrics.iloc[-3]
+            # Yahoo frames may end with a still-forming candle; exchange aggregator
+            # frames contain completed candles only and must use their latest row.
+            bar_offset = -1 if candles_are_completed else -2
+            previous_offset = -2 if candles_are_completed else -3
+            candidate_bar = metrics.iloc[bar_offset]
+            candidate_previous = metrics.iloc[previous_offset]
             stamp = pd.Timestamp(metrics.index[-2])
             if stamp.tzinfo is None:
                 stamp = stamp.tz_localize(IST)
@@ -608,19 +613,55 @@ def get_auto_paper_dashboard():
 
 
 
+def _verified_exchange_candles(candles, *, now=None, required_bars=35):
+    """Require a fresh, contiguous run of completed exchange-time 5-minute bars."""
+    if candles is None or candles.empty or len(candles) < required_bars:
+        return False
+    try:
+        index = pd.DatetimeIndex(candles.index)
+        if index.tz is None or not index.is_monotonic_increasing or index.has_duplicates:
+            return False
+        tail = index[-required_bars:]
+        if any((tail[i] - tail[i - 1]).total_seconds() != 300
+               for i in range(1, len(tail))):
+            return False
+        current = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz=IST)
+        if current.tzinfo is None:
+            return False
+        current = current.tz_convert(IST)
+        last_bar_end = tail[-1].tz_convert(IST) + pd.Timedelta(minutes=5)
+        age = (current - last_bar_end).total_seconds()
+        if age < -2 or age > 10 * 60:
+            return False
+        values = candles.iloc[-required_bars:][["Open", "High", "Low", "Close"]].apply(
+            pd.to_numeric, errors="coerce"
+        )
+        return bool(np.isfinite(values.to_numpy(dtype=float)).all()
+                    and (values > 0).all().all())
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def run_auto_paper_cycle(
     underlying, selected_contract_token, master, candle_loader, quote_fetcher,
-    api_key, client_code, jwt, *, stream_connected=False,
+    api_key, client_code, jwt, *, stream_connected=False, exchange_candles=None,
 ):
-    """Backend orchestration for one UI refresh; new entries remain fail-closed."""
+    """Run one UI cycle; only verified exchange candles can authorize a new entry."""
     symbol = "^NSEI" if str(underlying).upper() == "NIFTY" else "^NSEBANK"
-    candles = candle_loader(symbol, "5d", "5m")
+    now = pd.Timestamp.now(tz=IST)
+    verified_candles = _verified_exchange_candles(exchange_candles, now=now)
+    # Keep Yahoo as research fallback only. It never receives a verified-data flag.
+    candles = exchange_candles if verified_candles else candle_loader(symbol, "5d", "5m")
+    from backend.nse_session import is_verified_fno_session
+    session_verified = is_verified_fno_session(now.to_pydatetime())
     status = process_option_bar(
         str(underlying).upper(), candles, master, quote_fetcher,
         api_key, client_code, jwt,
-        underlying_timestamp_verified=False,
-        trading_session_verified=False,
+        underlying_timestamp_verified=verified_candles,
+        trading_session_verified=session_verified,
         selected_contract_token=selected_contract_token,
+        now=now,
+        candles_are_completed=verified_candles,
     )
     if not stream_connected:
         return "Market WebSocket disconnected; new entries are blocked. " + status
