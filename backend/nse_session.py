@@ -26,3 +26,12 @@ def is_verified_fno_session(value):
     if local.weekday() >= 5 or local.date() in FNO_HOLIDAYS:
         return False
     return time(9, 15) <= local.time().replace(tzinfo=None) <= time(15, 30)
+
+
+
+def is_verified_fno_entry_window(value):
+    """True only during the regular session and before the 15:15 IST entry cutoff."""
+    if not is_verified_fno_session(value):
+        return False
+    local = value.astimezone(IST)
+    return local.time().replace(tzinfo=None) < time(15, 15)
