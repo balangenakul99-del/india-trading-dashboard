@@ -1,25 +1,25 @@
-"""Fail-closed gate for real-money broker execution.
+"""Fail-closed status for the real-money Angel One execution rollout.
 
-This project currently has no live order adapter. This module deliberately keeps
-live routing disabled until technical, broker, infrastructure and regulatory
-preconditions have been independently implemented and validated.
+The first broker adapter and durable coordinator exist on this branch, but the
+full execution workflow is not connected to the product UI or an always-on
+worker. Live routing remains disabled until all blockers are independently
+verified.
 """
 
 LIVE_ORDER_ROUTING_ENABLED = False
 
 LIVE_BLOCKERS = (
-    "This repository has no broker place/modify/cancel order adapter; the current Angel One connection is read-only.",
-    "The Zero IP HTTPS CONNECT transport scaffold is present, but a real proxy CONNECT/TLS probe and egress-IPv6 identity check have not yet been completed; its selected IPv6 must exactly match the address registered on this SmartAPI app.",
-    "The registered Angel One IPv6 and Zero IP egress identity have not yet been independently verified end-to-end.",
-    "Exchange-timestamp-verified completed signal candles are not yet the strategy input; current strategy context still uses Yahoo historical candles.",
-    "A derivatives-specific NSE trading-session, holiday and special-session calendar is not integrated or verified at runtime.",
-    "Broker positions, RMS/margin data, order book and trade book are not reconciled before each decision.",
-    "A durable, restart-safe live order, acknowledgement, partial-fill and execution ledger is not implemented.",
-    "A single-instance worker lock, crash recovery, stale-order recovery and independent kill switch are not complete.",
-    "Live order sizing, available-margin checks, price collars, tick-size validation, idempotency and uncertain-submit recovery are not implemented or validated.",
-    "Current deployment is a session-based Streamlit app, not a supervised always-on execution worker with verified durable storage.",
-    "Algo order compliance controls (including permitted order types, order-rate limits, and required hosting/registration conditions) have not been assessed for this account and deployment.",
-    "Live-mode activation, explicit per-order confirmation, and a tested emergency-disable workflow are not implemented.",
+    "Live routing remains disabled by default; the transaction-specific order confirmation UI is not implemented.",
+    "The current adapter supports only one-lot NFO BUY LIMIT entries; SELL exits, modify/cancel flows, and protective exit handling are not complete.",
+    "The broker adapter and coordinator are not yet integrated with the AI strategy or a supervised execution worker.",
+    "Zero IP egress is checked before each order, but the actual registered Angel One static IPv6 has not yet been verified from this running application.",
+    "The new broker account snapshots and reconciliation path have unit tests but have not been exercised against the user's live Angel One account.",
+    "The NSE F&O calendar currently supports 2026 only; unknown years and special sessions fail closed.",
+    "The strategy still needs exchange-timestamp-verified underlying and option data, contract-master provenance, quote freshness, and executable-price checks.",
+    "The broker order book, trade book, positions, RMS, partial fills, and restart recovery need an end-to-end live-account validation.",
+    "The execution process is not yet a supervised, single-instance, restart-safe worker with durable local storage and tested crash recovery.",
+    "Broker order-rate limits, tagging, product-type settings, and the approved static-IP route need final account-specific compliance verification.",
+    "No real-money order has been submitted by this application; do not enable unattended execution until every blocker is cleared.",
 )
 
 
