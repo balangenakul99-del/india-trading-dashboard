@@ -300,14 +300,14 @@ def _render_selected_trade_live_chart(api_key, underlying_label, index_token, op
 def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read,
                       instrument_master=None, full_quotes=None):
     st.subheader("AI Scenario Lab — Live F&O Research")
-    st.caption("MegaBull option snapshots + historical candles + Market Research → 1,000 scenario paths → budget-aware CE/PE research ranking")
+    st.caption("Angel One exchange-timestamped stream research is primary; MegaBull snapshots are supplementary only. No order is submitted from this lab.")
     st.warning("RESEARCH ONLY · No order is submitted from this lab. Live execution is being developed in the Angel One workspace.")
 
     render_angel_stream_fno_research(load_data)
 
     api_key = get_megabull_api_key()
     if not api_key:
-        st.error("MegaBull API key not found. In Streamlit Cloud → App settings → Secrets, add MEGABULL_API_KEY = \"your regenerated API key\". Never paste the key into this page or GitHub.")
+        st.info("Supplementary MegaBull research is unavailable because its API key is not configured. Angel One stream research above remains available.")
         return
 
     try:
