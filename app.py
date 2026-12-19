@@ -338,7 +338,7 @@ def page_risk():
     st.write(f"Planned loss at stop (before costs/slippage): **{money(qty * per_share)}**")
     st.metric("Capital utilisation", f"{(qty * entry / capital * 100):.1f}%" if capital > 0 else "—")
     st.metric("Within capital budget", "YES" if qty * entry <= capital else "NO")
-    st.caption("Default capital is ₹1,500 as a paper-planning example. This is a cash-share calculator, not an F&O lot calculator. It excludes brokerage, taxes, slippage, lot sizes and portfolio correlation.")
+    st.caption("Default capital is ₹1,500 as a planning example. This is a cash-share calculator, not an F&O lot calculator. It excludes brokerage, taxes, slippage, lot sizes and portfolio correlation.")
 
 def backtest_orb(df, minutes=15):
     if df.empty:
@@ -648,7 +648,7 @@ def research_headline_theme(title):
 def page_research():
     st.subheader("Market Behaviour & Reaction Centre")
     st.caption("The aim is to explain price action and participation—not just list headlines. Intraday indicators refresh every minute while this page is open; RSS headlines are cached for two minutes.")
-    st.warning("Research and paper-trading context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
+    st.warning("Research context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
 
     symbol = st.text_input("Stock / index news focus", "NIFTY 50", key="research_symbol").strip().upper()
     refresh_col, info_col = st.columns([1, 3])
@@ -1081,7 +1081,7 @@ def page_angel_live():
                             st.markdown("##### NFO WebSocket prices")
                             st.dataframe(pd.DataFrame(tick_rows), use_container_width=True, hide_index=True)
                             if not any(row["Freshness"] == "FRESH" for row in tick_rows):
-                                st.warning("No fresh option ticks. Do not use these prices for a paper entry.")
+                                st.warning("No fresh option ticks. Do not use these prices for a live entry.")
                         elif selected_tokens:
                             st.info("Waiting for the first option tick. The subscription may take a few seconds.")
                     if st.button("Fetch live option-chain snapshot", key="angel_fetch_chain"):
