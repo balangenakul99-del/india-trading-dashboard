@@ -8,6 +8,7 @@ from __future__ import annotations
 from backend.angel_order_api import (
     AngelOneOrderAPI,
     LiveOrderBlocked,
+    OrderRejected,
     OrderSubmissionUncertain,
     build_nfo_limit_order,
 )
@@ -78,6 +79,13 @@ class LiveExecutionCoordinator:
             self.ledger.transition(
                 intent["id"], "UNKNOWN",
                 event_type="BROKER_SUBMISSION_UNCERTAIN",
+                last_error=str(exc)[:500],
+            )
+            raise
+        except OrderRejected as exc:
+            self.ledger.transition(
+                intent["id"], "REJECTED",
+                event_type="BROKER_ORDER_REJECTED",
                 last_error=str(exc)[:500],
             )
             raise
