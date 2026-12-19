@@ -35,3 +35,8 @@ def test_new_entry_window_closes_at_1515_ist():
     assert is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 14, 59, tzinfo=IST))
     assert not is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 15, tzinfo=IST))
     assert not is_verified_fno_entry_window(datetime(2026, 12, 21, 15, 29, tzinfo=IST))
+
+
+
+def test_regular_session_is_closed_at_exact_market_close():
+    assert not is_verified_fno_session(datetime(2026, 12, 21, 15, 30, tzinfo=IST))
