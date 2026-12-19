@@ -109,7 +109,7 @@ def test_kill_switch_and_missing_confirmation_block_submission():
         live_enabled=True,
     )
     with pytest.raises(LiveOrderBlocked, match="kill switch"):
-        api.place_limit_order(valid_payload(), user_confirmed=True)
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
     api.kill_switch = KillSwitch(False)
     with pytest.raises(LiveOrderBlocked, match="confirmation"):
         api.place_limit_order(**valid_payload())
