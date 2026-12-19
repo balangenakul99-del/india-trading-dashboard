@@ -12,6 +12,7 @@ import streamlit as st
 from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows
 from backend.angel_stream import classify_tick_freshness
 from backend.fno_engine import evaluate_fno_setup
+from backend.nse_session import is_verified_fno_session
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -79,6 +80,8 @@ def render_angel_stream_fno_research(load_data):
                 if not snapshot.get("thread_alive") or str(snapshot.get("status", "")).lower() != "connected":
                     raise ValueError("Angel One WebSocket is not connected. Restart the stream and wait for its connected status.")
                 now = datetime.now(IST)
+                if not is_verified_fno_session(now):
+                    raise ValueError("NSE F&O regular session/holiday calendar is not verified for this date and time.")
                 account_snapshot = st.session_state.get("angel_account_snapshot")
                 if not account_snapshot:
                     raise ValueError("Refresh the read-only Angel One account snapshot before analysing entries.")
