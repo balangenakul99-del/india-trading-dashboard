@@ -487,7 +487,11 @@ def test_sell_order_modification_cannot_exceed_remaining_position(tmp_path):
             "netqty": "40",
         }],
     )
-    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    coordinator, ledger = make_coordinator(
+        tmp_path, api, account_api=account,
+        entry_window_verifier=lambda _now: False,
+        session_verifier=lambda _now: True,
+    )
     intent = ledger.create_intent(
         idempotency_key="sell-modify", mode="LIVE",
         instrument=CONTRACT["symbol"], side="SELL", quantity=65,
@@ -640,3 +644,30 @@ def test_sell_exit_remains_available_after_new_entry_cutoff(tmp_path):
     )
     assert result["order_id"] == "ANGEL-1"
     assert api.calls == 1
+
+
+
+def test_buy_order_modification_is_blocked_after_entry_cutoff(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+            "filledshares": "0",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(
+        tmp_path, api, account_api=account,
+        entry_window_verifier=lambda _now: False,
+        session_verifier=lambda _now: True,
+    )
+    intent = create_acknowledged_intent(ledger)
+
+    with pytest.raises(LiveOrderBlocked, match="15:15 IST entry cutoff"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=65, budget=1500, user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
