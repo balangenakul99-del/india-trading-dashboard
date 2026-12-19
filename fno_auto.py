@@ -233,7 +233,7 @@ def _subscribe_selected_contract(manager, underlying, token):
 @st.fragment(run_every="15s")
 def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                   stream_manager_class=AngelOneStreamManager):
-    st.title("Automatic F&O")
+    st.title("Live F&O Execution")
     st.caption("Search index options · monitor Angel One live data · verify live-execution readiness")
     st.warning("LIVE EXECUTION UNDER DEVELOPMENT · No real-money orders are sent by this build.")
     live_status = live_trading_status()
