@@ -744,3 +744,50 @@ def test_stoploss_cancellation_uses_broker_stoploss_variety(tmp_path):
     result = coordinator.cancel_confirmed_order(intent_id=intent["id"], user_confirmed=True)
     assert result["cancel_requested"] is True
     assert api.calls == 1
+
+
+
+def test_stoploss_requires_explicit_confirmation(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    with pytest.raises(LiveOrderBlocked, match="protective stop-loss"):
+        coordinator.submit_confirmed_stoploss_sell(
+            idempotency_key="protective-stop-unconfirmed",
+            contract=CONTRACT, trigger_price=9.50, limit_price=9.40,
+            quantity=65,
+        )
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
+
+
+def test_normal_modify_path_cannot_modify_stoploss_intent(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+        }],
+        trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = ledger.create_intent(
+        idempotency_key="existing-stop-modify", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="SELL", quantity=65,
+        order_type="STOPLOSS_LIMIT", limit_price=9.40, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="ANGEL-1")
+    with pytest.raises(LiveOrderBlocked, match="Only NORMAL LIMIT"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=9.45, quantity=65, user_confirmed=True,
+        )
+    assert api.calls == 0
