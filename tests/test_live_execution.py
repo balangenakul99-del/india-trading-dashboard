@@ -35,7 +35,8 @@ def make_coordinator(tmp_path, api, account_api=None):
     if account_api is None:
         account_api = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
     return LiveExecutionCoordinator(
-        ledger=ledger, order_api=api, account_api=account_api
+        ledger=ledger, order_api=api, account_api=account_api,
+        session_verifier=lambda _now: True,
     ), ledger
 
 
@@ -225,6 +226,27 @@ def test_account_preflight_blocks_pending_orders_positions_or_insufficient_cash(
     with pytest.raises(LiveOrderBlocked):
         coordinator.submit_confirmed_limit_buy(
             idempotency_key="preflight-block", contract=CONTRACT,
+            price=10.00, budget=1500, user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
+
+
+
+def test_unverified_exchange_session_blocks_before_account_or_order_calls(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
+    ledger = ExecutionLedger(tmp_path / "closed-session.sqlite3")
+    ledger.set_kill_switch(False, reason="unit test")
+    coordinator = LiveExecutionCoordinator(
+        ledger=ledger, order_api=api, account_api=account,
+        session_verifier=lambda _now: False,
+    )
+
+    with pytest.raises(LiveOrderBlocked, match="NSE F&O regular session"):
+        coordinator.submit_confirmed_limit_buy(
+            idempotency_key="closed-session", contract=CONTRACT,
             price=10.00, budget=1500, user_confirmed=True,
         )
 
