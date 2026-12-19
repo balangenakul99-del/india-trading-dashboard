@@ -92,7 +92,7 @@ class LiveExecutionCoordinator:
             filled = int(float(row.get("filledshares") or 0))
             if matching_trades:
                 filled = max(filled, sum(int(float(t.get("fillsize") or 0)) for t in matching_trades))
-            if status_text in {"complete", "completed", "filled"}:
+            if status_text in {"complete", "completed", "filled"} or filled >= int(intent["quantity"]):
                 target = "FILLED"
             elif status_text in {"cancelled", "canceled"}:
                 target = "CANCELLED"
