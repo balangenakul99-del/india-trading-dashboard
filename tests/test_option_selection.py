@@ -38,7 +38,7 @@ def test_black_scholes_greeks_are_consistent_for_calls_and_puts():
     assert call["Theoretical premium"] == pytest.approx(
         black_scholes_price(np.array([25000.0]), 25000, 0.05, 0.20, "CE")[0]
     )
-    assert call["Delta"] == pytest.approx(0.5, abs=0.02)
+    assert call["Delta"] == pytest.approx(0.538, abs=0.002)
     assert put["Delta"] == pytest.approx(call["Delta"] - 1.0)
     assert call["Gamma"] > 0
     assert call["Vega per 1 IV point"] > 0
