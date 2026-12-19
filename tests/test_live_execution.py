@@ -252,3 +252,60 @@ def test_unverified_exchange_session_blocks_before_account_or_order_calls(tmp_pa
 
     assert api.calls == 0
     assert ledger.unresolved_orders() == []
+
+
+
+def test_confirmed_sell_closes_only_a_verified_long_nfo_position(tmp_path):
+    api = FakeOrderAPI(result={"order_id": "ANGEL-SELL-1", "status": "SUBMITTED"})
+    account = FakeAccountAPI(
+        orders=[],
+        trades=[],
+        positions=[{
+            "exchange": "NFO",
+            "tradingsymbol": CONTRACT["symbol"],
+            "netqty": "65",
+        }],
+        rms={"availablecash": "5000"},
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+
+    result = coordinator.submit_confirmed_limit_sell(
+        idempotency_key="live-exit-1",
+        contract=CONTRACT,
+        price=12.00,
+        quantity=65,
+        user_confirmed=True,
+    )
+
+    assert result["order_id"] == "ANGEL-SELL-1"
+    assert api.calls == 1
+    intent = ledger.unresolved_orders()[0]
+    assert intent["side"] == "SELL"
+    assert intent["quantity"] == 65
+    assert intent["state"] == "ACKNOWLEDGED"
+
+
+@pytest.mark.parametrize("positions,quantity", [
+    ([], 65),
+    ([{"exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65"}], 130),
+    ([{"exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "-65"}], 65),
+])
+def test_sell_cannot_create_naked_or_oversized_position(tmp_path, positions, quantity):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[], trades=[], positions=positions,
+        rms={"availablecash": "5000"},
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+
+    with pytest.raises(LiveOrderBlocked):
+        coordinator.submit_confirmed_limit_sell(
+            idempotency_key="unsafe-live-exit",
+            contract=CONTRACT,
+            price=12.00,
+            quantity=quantity,
+            user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
