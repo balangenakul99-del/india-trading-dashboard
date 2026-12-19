@@ -395,6 +395,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                 st.session_state["angel_api"], st.session_state["angel_client"],
                 st.session_state["angel_jwt"],
                 stream_connected=bool(stream.get("thread_alive")),
+                exchange_candles=live_bars,
             )
         except Exception as exc:
             engine_status = f"BLOCKED safely: {type(exc).__name__}."
