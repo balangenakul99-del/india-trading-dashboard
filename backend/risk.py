@@ -4,7 +4,7 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
-DEFAULT_CAPITAL = 1500.0
+DEFAULT_CAPITAL = 2000.0
 MAX_DEPLOYMENT_FRACTION = 0.90
 MAX_OPEN_POSITIONS = 1
 MAX_LOTS_PER_ENTRY = 1
