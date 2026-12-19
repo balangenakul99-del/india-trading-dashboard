@@ -71,8 +71,9 @@ def build_nfo_limit_order(
     expiry = contract.get("expiry")
     lot_raw = contract.get("lot_size")
     tick_raw = contract.get("tick_size")
-    if not symbol.endswith(("CE", "PE")) or not token.isdigit():
-        raise ValueError("Only verified NFO index-option contracts are supported.")
+    if (not symbol.startswith(("NIFTY", "BANKNIFTY"))
+            or not symbol.endswith(("CE", "PE")) or not token.isdigit()):
+        raise ValueError("Only verified NIFTY/BANKNIFTY NFO index-option contracts are supported.")
     if not expiry:
         raise ValueError("Contract expiry is required.")
     try:
@@ -137,26 +138,21 @@ class AngelOneOrderAPI:
             if live_enabled is None else bool(live_enabled)
         )
 
-    def place_limit_order(self, payload: Mapping, *, user_confirmed: bool = False) -> dict:
-        """Submit one confirmed LIMIT order; never retry ambiguous submissions."""
+    def place_limit_order(
+        self, *, contract: Mapping, side: str, price: float, budget: float,
+        product_type: str = "INTRADAY", user_confirmed: bool = False,
+    ) -> dict:
+        """Build and submit one confirmed LIMIT order; never retry ambiguous submissions."""
         if not self.live_enabled:
             raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
         if self.kill_switch.kill_switch_active():
             raise LiveOrderBlocked("Persistent emergency kill switch is ON.")
         if user_confirmed is not True:
             raise LiveOrderBlocked("Transaction-specific user confirmation is required.")
-        required = {
-            "variety", "tradingsymbol", "symboltoken", "transactiontype",
-            "exchange", "ordertype", "producttype", "duration", "price", "quantity",
-        }
-        if not isinstance(payload, Mapping) or not required.issubset(payload):
-            raise ValueError("Angel One order payload is incomplete.")
-        if (str(payload["exchange"]).upper() != "NFO"
-                or str(payload["ordertype"]).upper() != "LIMIT"
-                or str(payload["transactiontype"]).upper() != "BUY"
-                or str(payload["variety"]).upper() != "NORMAL"
-                or str(payload["duration"]).upper() != "DAY"):
-            raise ValueError("Only regular-session NFO BUY LIMIT DAY orders are allowed.")
+        payload = build_nfo_limit_order(
+            contract=contract, side=side, price=price, budget=budget,
+            product_type=product_type,
+        )
         try:
             response = self.transport.post_order(
                 PLACE_ORDER_PATH, dict(payload), self.session.headers()
