@@ -48,7 +48,7 @@ def _result(decision, reasons, technical, scenario_meta=None, **extra):
 def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
                        option_candidate=None, option_rows=None,
                        market=None, nifty=None, bank=None, market_read=None,
-                       capital=1500.0, deployment_fraction=0.90,
+                       capital=2000.0, deployment_fraction=0.90,
                        open_positions=None, quote_fetched_at=None,
                        exchange_timestamp_verified=False,
                        scenario_count=1000, horizon_bars=12,
