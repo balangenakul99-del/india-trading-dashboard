@@ -179,6 +179,18 @@ class AngelOneOrderAPI:
         )
         headers = self.session.headers()
         try:
+            egress = self.transport.verify_egress_ipv6()
+        except Exception as exc:
+            raise LiveOrderBlocked("Static IPv6 egress verification failed; no order was sent.") from exc
+        if (
+            not isinstance(egress, dict)
+            or egress.get("matches_configured") is not True
+            or str(egress.get("observed_ipv6", "")).strip() != self.session.client_public_ip
+        ):
+            raise LiveOrderBlocked(
+                "Observed Zero IP egress does not match the Angel One public-IP header; no order was sent."
+            )
+        try:
             response = self.transport.post_order(
                 PLACE_ORDER_PATH, dict(payload), headers
             )
