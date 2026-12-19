@@ -496,3 +496,28 @@ def test_sell_order_modification_cannot_exceed_remaining_position(tmp_path):
             price=11.95, quantity=65, user_confirmed=True,
         )
     assert api.calls == 0
+
+
+
+@pytest.mark.parametrize("field,value,match", [
+    ("source", "MEGABULL", "Angel One instrument master"),
+    ("master_loaded_at", (datetime.now().astimezone() - timedelta(hours=25)).isoformat(), "master is stale"),
+    ("master_verified_at", (datetime.now().astimezone() - timedelta(seconds=31)).isoformat(), "candidate is stale"),
+])
+def test_live_entry_requires_fresh_angel_master_contract(tmp_path, field, value, match):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    contract = dict(CONTRACT)
+    contract[field] = value
+
+    with pytest.raises(LiveOrderBlocked, match=match):
+        coordinator.submit_confirmed_limit_buy(
+            idempotency_key=f"bad-master-{field}",
+            contract=contract,
+            price=10.00,
+            budget=1500,
+            user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
