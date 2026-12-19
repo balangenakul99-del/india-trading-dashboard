@@ -162,6 +162,8 @@ class LiveExecutionCoordinator:
                 # A cancelled/rejected order may still have partial executions
                 # and therefore leave a real open position to manage.
                 target = "PARTIALLY_FILLED"
+            elif status_text in {"cancel pending", "cancel_pending"}:
+                target = "CANCEL_PENDING"
             elif status_text in {"cancelled", "canceled"}:
                 target = "CANCELLED"
             elif status_text == "rejected":
