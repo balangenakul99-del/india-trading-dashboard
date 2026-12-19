@@ -29,10 +29,14 @@ class FakeOrderAPI:
         return self.result
 
 
-def make_coordinator(tmp_path, api):
+def make_coordinator(tmp_path, api, account_api=None):
     ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
     ledger.set_kill_switch(False, reason="unit test")
-    return LiveExecutionCoordinator(ledger=ledger, order_api=api), ledger
+    if account_api is None:
+        account_api = FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "5000"})
+    return LiveExecutionCoordinator(
+        ledger=ledger, order_api=api, account_api=account_api
+    ), ledger
 
 
 def test_confirmed_order_is_persisted_before_acknowledgement(tmp_path):
@@ -199,3 +203,30 @@ def test_trade_book_alone_can_confirm_full_fill(tmp_path):
         )
     )
     assert result["reconciled"][0]["state"] == "FILLED"
+
+
+
+@pytest.mark.parametrize("account", [
+    FakeAccountAPI(
+        orders=[{"exchange": "NFO", "orderstatus": "open"}],
+        trades=[], rms={"availablecash": "5000"},
+    ),
+    FakeAccountAPI(
+        orders=[], trades=[],
+        positions=[{"exchange": "NFO", "netqty": "65"}],
+        rms={"availablecash": "5000"},
+    ),
+    FakeAccountAPI(orders=[], trades=[], rms={"availablecash": "100"}),
+])
+def test_account_preflight_blocks_pending_orders_positions_or_insufficient_cash(tmp_path, account):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+
+    with pytest.raises(LiveOrderBlocked):
+        coordinator.submit_confirmed_limit_buy(
+            idempotency_key="preflight-block", contract=CONTRACT,
+            price=10.00, budget=1500, user_confirmed=True,
+        )
+
+    assert api.calls == 0
+    assert ledger.unresolved_orders() == []
