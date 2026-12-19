@@ -91,7 +91,7 @@ def test_verified_contract_from_master_converts_tick_size_to_rupees():
 def test_verified_contract_requires_exact_unique_unexpired_master_row():
     duplicate = pd.concat([_master(), _master()], ignore_index=True)
     with pytest.raises(ValueError, match="exactly one"):
-        verified_contract_from_master(duplicate, "NIFTY26DEC25000CE", now=NOW)
+        verified_contract_from_master(duplicate, "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW)
     expired = _master().assign(expiry="01DEC2026")
     with pytest.raises(ValueError, match="expiry"):
-        verified_contract_from_master(expired, "NIFTY26DEC25000CE", now=NOW)
+        verified_contract_from_master(expired, "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW)
