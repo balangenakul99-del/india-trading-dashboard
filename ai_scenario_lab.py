@@ -9,6 +9,7 @@ import streamlit as st
 from market_analysis import render_market_analysis
 from backend.scenario_engine import indicator_projected_path as backend_indicator_projected_path
 from backend.fno_engine import evaluate_fno_setup
+from backend.option_selection import black_scholes_price as _bs_price
 from angel_stream_scenario import render_angel_stream_fno_research
 from backend.contract_specs import lookup_index_option_spec
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token, parse_option_contracts, get_paper_trading_readiness, get_my_positions, get_my_orders, place_paper_limit_order, get_nse_lot_sizes
@@ -133,29 +134,6 @@ def _indicator_projected_path(spot, technical, research_bias, horizon_bars):
 
     label = "Bullish tilt" if score > 0.15 else "Bearish tilt" if score < -0.15 else "Neutral / range"
     return np.asarray(values), {"score": score, "label": label, "atr": atr}
-
-def _normal_cdf(values):
-    arr = np.asarray(values, dtype=float)
-    erf = np.vectorize(math.erf, otypes=[float])
-    return 0.5 * (1.0 + erf(arr / math.sqrt(2.0)))
-
-
-def _bs_price(spot, strike, years, iv, option_type):
-    spot = np.asarray(spot, dtype=float)
-    years = max(float(years), 1e-10)
-    iv = max(float(iv), 1e-4)
-    root_t = math.sqrt(years)
-    d1 = (np.log(np.maximum(spot, 1e-9) / strike) +
-          (RISK_FREE_RATE + 0.5 * iv * iv) * years) / (iv * root_t)
-    d2 = d1 - iv * root_t
-    if option_type == "CE":
-        price = spot * _normal_cdf(d1) - strike * math.exp(-RISK_FREE_RATE * years) * _normal_cdf(d2)
-        intrinsic = np.maximum(spot - strike, 0)
-    else:
-        price = strike * math.exp(-RISK_FREE_RATE * years) * _normal_cdf(-d2) - spot * _normal_cdf(-d1)
-        intrinsic = np.maximum(strike - spot, 0)
-    return np.maximum(price, intrinsic)
-
 
 def _implied_volatility(premium, spot, strike, years, option_type):
     intrinsic = max(spot - strike, 0.0) if option_type == "CE" else max(strike - spot, 0.0)
