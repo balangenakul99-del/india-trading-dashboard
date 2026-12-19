@@ -14,13 +14,14 @@ The live-execution foundation currently includes:
 - One-lot NFO BUY-to-open LIMIT order construction with a ₹1,000–₹2,000 budget ceiling and 90% deployment cap.
 - SELL-to-close only when a fresh broker snapshot confirms a matching long NFO position.
 - Guarded LIMIT-order modification and cancellation.
+- Broker-hosted NFO STOPLOSS_LIMIT SELL order construction for a verified long position, with STOPLOSS-variety cancellation.
 - Broker reconciliation that preserves partial fills and does not retry uncertain submissions.
 - A fail-closed NSE F&O regular-session calendar for 2026; unsupported years and special sessions are blocked.
 
 The following are still required before live trading can be enabled:
 
 - Connect the Angel One stream research output to a supervised execution worker.
-- Add broker-side protective stop-loss handling and safe target/exit management.
+- Complete broker-side protective stop-loss lifecycle and safe target/exit management. A stop-loss-limit can remain unfilled if the market gaps through its limit price; it is not a guaranteed exit.
 - Include brokerage, statutory charges, spread and slippage in the risk model.
 - Complete crash/restart recovery and single-worker locking tests.
 - Verify the registered static-IP route, account configuration, contract master and order behaviour against the user's live Angel One account.
