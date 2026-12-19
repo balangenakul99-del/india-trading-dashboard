@@ -74,9 +74,9 @@ def test_candidate_rejects_missing_lot_size_instead_of_guessing():
         rank_option_candidates(_paths(), 25000, rows, 5, now=_now())
 
 
-def test_candidate_enforces_1500_cap_and_90_percent_deployment():
+def test_candidate_enforces_2000_cap_and_90_percent_deployment():
     with pytest.raises(ValueError, match="Budget"):
-        rank_option_candidates(_paths(), 25000, _rows(), 5, budget=1501, now=_now())
+        rank_option_candidates(_paths(), 25000, _rows(), 5, budget=2001, now=_now())
     with pytest.raises(ValueError, match="Budget"):
         rank_option_candidates(_paths(), 25000, _rows(), 5, deploy_pct=100, now=_now())
 
