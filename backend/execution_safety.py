@@ -149,8 +149,31 @@ class ExecutionLedger:
                 "SELECT * FROM order_intents WHERE idempotency_key=?", (idempotency_key,)
             ).fetchone()
             if existing:
+                requested = {
+                    "mode": mode,
+                    "instrument": instrument.strip(),
+                    "side": side,
+                    "quantity": quantity,
+                    "order_type": order_type.strip().upper(),
+                    "limit_price": None if limit_price is None else float(limit_price),
+                }
+                stored = {
+                    "mode": existing["mode"],
+                    "instrument": existing["instrument"],
+                    "side": existing["side"],
+                    "quantity": existing["quantity"],
+                    "order_type": existing["order_type"],
+                    "limit_price": existing["limit_price"],
+                }
+                if requested != stored:
+                    raise ValueError(
+                        "Idempotency key was already used with different order parameters."
+                    )
                 return dict(existing)
-            if self.kill_switch_active():
+            switch = con.execute(
+                "SELECT value FROM execution_control WHERE key='kill_switch'"
+            ).fetchone()
+            if not switch or switch["value"] != "OFF":
                 raise RuntimeError("Persistent kill switch is ON; order intent creation is blocked.")
             if con.execute("SELECT 1 FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1").fetchone():
                 raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
