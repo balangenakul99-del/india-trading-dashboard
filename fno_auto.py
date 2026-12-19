@@ -97,7 +97,6 @@ def _refresh_account_snapshot():
     if (
         not isinstance(egress, dict)
         or egress.get("matches_configured") is not True
-        or str(egress.get("observed_ipv6", "")).strip() != configured_ip
     ):
         raise RuntimeError("Zero IP static IPv6 egress did not match the configured address.")
     snapshot = {
