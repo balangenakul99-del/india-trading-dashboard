@@ -185,3 +185,17 @@ def test_unknown_without_broker_id_is_not_guess_matched(tmp_path):
 
     assert result["manual_review"][0]["intent_id"] == intent["id"]
     assert ledger.unresolved_orders()[0]["state"] == "UNKNOWN"
+
+
+
+def test_trade_book_alone_can_confirm_full_fill(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    create_acknowledged_intent(ledger)
+    result = coordinator.reconcile_broker_state(
+        account_api=FakeAccountAPI(
+            orders=[],
+            trades=[{"orderid": "ANGEL-1", "fillsize": "65"}],
+        )
+    )
+    assert result["reconciled"][0]["state"] == "FILLED"
