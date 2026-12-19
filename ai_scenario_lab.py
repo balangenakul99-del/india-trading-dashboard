@@ -478,7 +478,7 @@ def page_scenario_lab(load_data, market_snapshot, intraday_behavior, market_read
                     nifty=nifty,
                     bank=bank,
                     market_read=read,
-                    capital=min(float(budget), 1500.0),
+                    capital=min(float(budget), 2000.0),
                     deployment_fraction=min(float(deploy_pct) / 100.0, 0.90),
                     # Until the exact MegaBull position schema is validated, pass
                     # unknown state so the backend explicitly blocks entry.
