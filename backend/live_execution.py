@@ -404,20 +404,18 @@ class LiveExecutionCoordinator:
             broker_order_id=order_id,
             detail={"new_price": price, "new_quantity": quantity},
         )
-        try:
-            result = self.order_api.modify_limit_order(
-                order_id=order_id,
-                contract=contract,
-                side=intent["side"],
-                price=price,
-                quantity=quantity,
-                budget=budget,
-                product_type=product_type,
-                user_confirmed=True,
-            )
-        except Exception:
-            # The broker may have applied a modification despite a lost response.
-            raise
+        # Any exception leaves the intent UNKNOWN; the broker may have applied
+        # the modification despite a lost response. Never retry automatically.
+        result = self.order_api.modify_limit_order(
+            order_id=order_id,
+            contract=contract,
+            side=intent["side"],
+            price=price,
+            quantity=quantity,
+            budget=budget,
+            product_type=product_type,
+            user_confirmed=True,
+        )
         reconciliation = self.reconcile_broker_state(account_api=self.account_api)
         return {
             "intent_id": intent_id,
