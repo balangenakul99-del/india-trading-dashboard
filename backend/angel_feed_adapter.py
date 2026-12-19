@@ -108,7 +108,7 @@ def fresh_option_rows(master, ticks, underlying, expiry_date, *, now=None):
 
 
 
-def verified_contract_from_master(master, symbol, *, now=None):
+def verified_contract_from_master(master, symbol, *, now=None, master_loaded_at=None):
     """Resolve one exact Angel One NFO index-option contract from its master."""
     required = {
         "name", "instrumenttype", "exch_seg", "symbol", "token",
@@ -133,8 +133,16 @@ def verified_contract_from_master(master, symbol, *, now=None):
         raise ValueError("Angel One master token is invalid.")
     expiry_text = str(row["expiry"]).strip().upper()
     expiry = pd.to_datetime(expiry_text, format="%d%b%Y", errors="coerce")
-    current = now or pd.Timestamp.now(tz="Asia/Kolkata")
-    current_date = pd.Timestamp(current).date()
+    current = pd.Timestamp(now or pd.Timestamp.now(tz="Asia/Kolkata"))
+    current_date = current.date()
+    if master_loaded_at is None:
+        raise ValueError("Angel One instrument-master load time is missing.")
+    loaded = pd.Timestamp(master_loaded_at)
+    if loaded.tzinfo is None or current.tzinfo is None:
+        raise ValueError("Angel One instrument-master timestamp must be timezone-aware.")
+    master_age = (current.tz_convert("Asia/Kolkata") - loaded.tz_convert("Asia/Kolkata")).total_seconds()
+    if master_age < -2 or master_age > 24 * 60 * 60:
+        raise ValueError("Angel One instrument master is stale or from the future.")
     if pd.isna(expiry) or expiry.date() < current_date:
         raise ValueError("The Angel One contract expiry has passed or is invalid.")
     lot = pd.to_numeric(pd.Series([row["lotsize"]]), errors="coerce").iloc[0]
@@ -158,5 +166,6 @@ def verified_contract_from_master(master, symbol, *, now=None):
         "strike": float(strike_paise) / 100.0,
         "option_type": contract_symbol[-2:],
         "source": "ANGEL_ONE_MASTER",
-        "master_verified_at": pd.Timestamp(current).isoformat(),
+        "master_verified_at": current.isoformat(),
+        "master_loaded_at": loaded.isoformat(),
     }
