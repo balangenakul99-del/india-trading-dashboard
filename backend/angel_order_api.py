@@ -61,7 +61,7 @@ class AngelOneSession:
                 ipaddress.ip_address(address)
             except ValueError as exc:
                 raise ValueError(f"Angel One client {label} IP address is invalid.") from exc
-        if not re.fullmatch(r"[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\\1[0-9A-Fa-f]{2}){4}", self.mac_address):
+        if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}", self.mac_address):
             raise ValueError("Angel One MAC address must contain six hexadecimal octets.")
         return values
 
@@ -177,9 +177,10 @@ class AngelOneOrderAPI:
             contract=contract, side=side, price=price, budget=budget,
             product_type=product_type,
         )
+        headers = self.session.headers()
         try:
             response = self.transport.post_order(
-                PLACE_ORDER_PATH, dict(payload), self.session.headers()
+                PLACE_ORDER_PATH, dict(payload), headers
             )
         except Exception as exc:
             # A transport failure after POST may have reached the broker. Never retry here.
