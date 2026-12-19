@@ -1,8 +1,9 @@
 """Guarded Angel One NFO LIMIT-order adapter.
 
-This is an execution boundary, not a strategy. It sends no order unless the
-application's live-routing flag is enabled, the persistent kill switch is OFF,
-and the caller supplies transaction-specific confirmation. It never retries.
+This is an execution boundary, not a strategy. New entries and modifications
+require live routing enabled, the persistent kill switch OFF and explicit
+confirmation. Explicit cancellation remains available with the kill switch ON
+as a risk-reducing action. It never retries.
 """
 from __future__ import annotations
 
