@@ -1,20 +1,13 @@
-import io
 from datetime import datetime, time
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-import requests
 import streamlit as st
 
 from backend.market_data import fetch_instrument_master, fetch_ltp
 from backend.contract_specs import fetch_nse_lot_sizes
 
 IST = ZoneInfo("Asia/Kolkata")
-BASE_URL = "https://api.megabull.in"
-INSTRUMENTS_HOST = "megabull-open.s3.us-east-1.amazonaws.com"
-
-
 def get_megabull_api_key():
     """Read the key only from Streamlit Secrets; never display or log it."""
     try:
@@ -22,31 +15,6 @@ def get_megabull_api_key():
     except Exception:
         value = ""
     return str(value).strip()
-
-
-def _get_json(path, api_key):
-    try:
-        response = requests.get(
-            BASE_URL + path,
-            headers={"api-key": api_key, "accept": "application/json"},
-            timeout=15,
-        )
-    except requests.RequestException:
-        raise RuntimeError("Could not reach MegaBull. Check the app network and try again.")
-    if response.status_code != 200:
-        message = ""
-        try:
-            body = response.json()
-            raw = body.get("message", "")
-            message = "; ".join(map(str, raw)) if isinstance(raw, list) else str(raw)
-        except Exception:
-            message = ""
-        suffix = f" — {message}" if message else ""
-        raise RuntimeError(f"MegaBull returned HTTP {response.status_code}{suffix}")
-    try:
-        return response.json()
-    except ValueError:
-        raise RuntimeError("MegaBull returned an unreadable JSON response.")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -172,81 +140,3 @@ def parse_option_contracts(master, underlying):
     return result.sort_values(["expiry_date", "strike_num", "option_type"]).reset_index(drop=True)
 
 
-def get_account_profile(api_key):
-    """Read MegaBull account tier and virtual-account status without exposing identifiers."""
-    payload = _get_json("/api/user/my", api_key)
-    if not isinstance(payload, dict):
-        raise RuntimeError("MegaBull returned an unexpected account-profile response.")
-    return payload
-
-
-def get_my_orders(api_key):
-    """Read current user's MegaBull paper order book."""
-    return _get_json("/api/order/my", api_key)
-
-
-def get_my_positions(api_key):
-    """Read current user's MegaBull paper positions."""
-    return _get_json("/api/position/my", api_key)
-
-
-def get_paper_trading_readiness(api_key):
-    """Probe account, order-book and positions GET routes independently."""
-    checks = {}
-    for label, getter in (
-        ("account", get_account_profile),
-        ("orders", get_my_orders),
-        ("positions", get_my_positions),
-    ):
-        try:
-            checks[label] = {"ok": True, "payload": getter(api_key)}
-        except Exception as exc:
-            checks[label] = {"ok": False, "error": str(exc)}
-    return checks
-
-
-def place_paper_limit_order(api_key, instrument_token, quantity, limit_price):
-    """Submit one explicitly requested MegaBull virtual-money LIMIT order.
-
-    A network timeout is treated as an uncertain submission; callers must reconcile
-    the order book before any retry. This function never retries automatically.
-    """
-    token = str(instrument_token).strip()
-    if not token.isdigit():
-        raise ValueError("Invalid MegaBull instrument token.")
-    qty = int(quantity)
-    price = float(limit_price)
-    if qty <= 0 or qty > 100000:
-        raise ValueError("Paper order quantity is outside the permitted safety range.")
-    if not pd.notna(price) or price <= 0:
-        raise ValueError("Paper order limit price must be positive.")
-    payload = {
-        "instrumentToken": token,
-        "qty": qty,
-        "type": "BUY",
-        "duration": "MIS",
-        "orderType": "LIMIT",
-        "price": round(price, 2),
-    }
-    try:
-        response = requests.post(
-            BASE_URL + "/api/order/buysell",
-            headers={"api-key": api_key, "accept": "application/json",
-                     "Content-Type": "application/json"},
-            json=payload,
-            timeout=20,
-        )
-    except requests.Timeout:
-        raise RuntimeError("MegaBull order submission timed out; the result is uncertain. Check the paper order book before trying again.")
-    except requests.RequestException:
-        raise RuntimeError("Could not confirm MegaBull order submission. Check the paper order book before trying again.")
-    try:
-        body = response.json()
-    except ValueError:
-        body = {"raw": response.text[:500]}
-    if response.status_code != 200:
-        message = body.get("message", "") if isinstance(body, dict) else ""
-        if isinstance(message, list):
-            message = "; ".join(map(str, message))
-        raise RuntimeError(f"MegaBull rejected the paper order (HTTP {response.status_code}): {message or 'No error detail returned.'}")
-    return {"request": payload, "response": body}
