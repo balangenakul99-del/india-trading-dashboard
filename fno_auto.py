@@ -93,7 +93,6 @@ def _build_account_api():
 def _refresh_account_snapshot():
     account_api, transport = _build_account_api()
     egress = transport.verify_egress_ipv6()
-    configured_ip = str(st.secrets.get("ZEROIP_IPV6", "")).strip()
     if (
         not isinstance(egress, dict)
         or egress.get("matches_configured") is not True
