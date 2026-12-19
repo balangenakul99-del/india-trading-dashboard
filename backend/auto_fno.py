@@ -350,7 +350,7 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
             previous_offset = -2 if candles_are_completed else -3
             candidate_bar = metrics.iloc[bar_offset]
             candidate_previous = metrics.iloc[previous_offset]
-            stamp = pd.Timestamp(metrics.index[-2])
+            stamp = pd.Timestamp(metrics.index[bar_offset])
             if stamp.tzinfo is None:
                 stamp = stamp.tz_localize(IST)
             else:
@@ -633,11 +633,18 @@ def _verified_exchange_candles(candles, *, now=None, required_bars=35):
         age = (current - last_bar_end).total_seconds()
         if age < -2 or age > 10 * 60:
             return False
+        if any(stamp.minute % 5 or stamp.second or stamp.microsecond for stamp in tail):
+            return False
         values = candles.iloc[-required_bars:][["Open", "High", "Low", "Close"]].apply(
             pd.to_numeric, errors="coerce"
         )
-        return bool(np.isfinite(values.to_numpy(dtype=float)).all()
-                    and (values > 0).all().all())
+        if not np.isfinite(values.to_numpy(dtype=float)).all() or not (values > 0).all().all():
+            return False
+        return bool(
+            (values["High"] >= values[["Open", "Close"]].max(axis=1)).all()
+            and (values["Low"] <= values[["Open", "Close"]].min(axis=1)).all()
+            and (values["High"] >= values["Low"]).all()
+        )
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
 
