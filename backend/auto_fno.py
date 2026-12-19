@@ -415,6 +415,8 @@ def process_option_bar(underlying, candles, master, quote_fetcher, api_key, clie
                 return f"Closed simulated {pos['option_symbol']} at ₹{ltp:.2f} ({reason})."
             return f"Holding {pos['option_symbol']}; latest option LTP ₹{ltp:.2f}."
 
+        if current.time() >= datetime.strptime("15:15", "%H:%M").time():
+            return "New option entries are paused 15 minutes before the regular market close."
         if not cfg["enabled"]:
             return "Automatic entries are paused; no new position will be opened."
         if config_error:
