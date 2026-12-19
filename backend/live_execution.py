@@ -32,7 +32,7 @@ class LiveExecutionCoordinator:
         self.account_api = account_api
         self.session_verifier = session_verifier
 
-    def _validate_master_contract(self, contract: dict) -> None:
+    def _validate_master_contract(self, contract: dict, *, require_fresh_candidate: bool = True) -> None:
         if not isinstance(contract, dict) or contract.get("source") != "ANGEL_ONE_MASTER":
             raise LiveOrderBlocked("Live orders require a contract resolved from the Angel One instrument master.")
         if not str(contract.get("token", "")).strip().isdigit():
@@ -49,7 +49,7 @@ class LiveExecutionCoordinator:
         candidate_age = (now - verified_at.astimezone(now.tzinfo)).total_seconds()
         if master_age < -2 or master_age > 24 * 60 * 60:
             raise LiveOrderBlocked("Angel One instrument master is stale; refresh it before trading.")
-        if candidate_age < -2 or candidate_age > 30:
+        if require_fresh_candidate and (candidate_age < -2 or candidate_age > 30):
             raise LiveOrderBlocked("Research candidate is stale; rerun analysis on fresh Angel One ticks.")
 
     def _verify_account_capacity(self, *, order_payload: dict) -> dict:
@@ -371,7 +371,7 @@ class LiveExecutionCoordinator:
         order_id = str(intent.get("broker_order_id") or "").strip()
         if not order_id:
             raise LiveOrderBlocked("No broker order ID is available to modify.")
-        self._validate_master_contract(contract)
+        self._validate_master_contract(contract, require_fresh_candidate=False)
         if str(contract.get("symbol", "")).strip().upper() != str(intent["instrument"]).upper():
             raise LiveOrderBlocked("The modification contract does not match the original order.")
         if intent["side"] not in {"BUY", "SELL"} or quantity > int(intent["quantity"]):
@@ -555,7 +555,7 @@ class LiveExecutionCoordinator:
             raise LiveOrderBlocked(
                 "Explicit confirmation for this exact live exit is required."
             )
-        self._validate_master_contract(contract)
+        self._validate_master_contract(contract, require_fresh_candidate=False)
         payload = build_nfo_limit_order(
             contract=contract, side="SELL", price=price,
             quantity=quantity, product_type=product_type,
