@@ -10,6 +10,8 @@ import json
 import math
 import os
 from dataclasses import dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from typing import Mapping
 
 from backend.zeroip_proxy import ZeroIPOrderTransport
@@ -76,6 +78,15 @@ def build_nfo_limit_order(
         raise ValueError("Only verified NIFTY/BANKNIFTY NFO index-option contracts are supported.")
     if not expiry:
         raise ValueError("Contract expiry is required.")
+    try:
+        expiry_date = (
+            expiry if isinstance(expiry, date)
+            else datetime.strptime(str(expiry).strip().upper(), "%d%b%Y").date()
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Contract expiry is invalid.") from exc
+    if expiry_date < datetime.now(ZoneInfo("Asia/Kolkata")).date():
+        raise ValueError("Expired option contracts cannot be traded.")
     try:
         lot_float = float(lot_raw)
         tick = float(tick_raw)
