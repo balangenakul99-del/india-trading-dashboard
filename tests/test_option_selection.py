@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from backend.option_selection import (
-    black_scholes_price, implied_volatility, rank_option_candidates,
+    black_scholes_greeks, black_scholes_price, implied_volatility, rank_option_candidates,
 )
 
 
@@ -30,6 +30,25 @@ def test_black_scholes_and_implied_volatility_round_trip():
     iv = implied_volatility(price, 25000, 25000, 0.05, "CE")
     assert iv == pytest.approx(0.20, rel=1e-4)
 
+
+def test_black_scholes_greeks_are_consistent_for_calls_and_puts():
+    call = black_scholes_greeks(25000, 25000, 0.05, 0.20, "CE")
+    put = black_scholes_greeks(25000, 25000, 0.05, 0.20, "PE")
+
+    assert call["Theoretical premium"] == pytest.approx(
+        black_scholes_price(np.array([25000.0]), 25000, 0.05, 0.20, "CE")[0]
+    )
+    assert call["Delta"] == pytest.approx(0.538, abs=0.002)
+    assert put["Delta"] == pytest.approx(call["Delta"] - 1.0)
+    assert call["Gamma"] > 0
+    assert call["Vega per 1 IV point"] > 0
+    assert call["Theta/day"] < 0
+    assert put["Theta/day"] < 0
+
+
+def test_black_scholes_greeks_reject_invalid_inputs():
+    assert black_scholes_greeks(0, 25000, 0.05, 0.20, "CE") is None
+    assert black_scholes_greeks(25000, 25000, 0.05, 0.20, "OTHER") is None
 
 def test_implied_volatility_rejects_unrepresentable_market_premium():
     # A call premium cannot exceed the underlying spot in the Black-Scholes model.

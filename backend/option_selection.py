@@ -18,24 +18,64 @@ def normal_cdf(values):
     return 0.5 * (1.0 + erf(array / math.sqrt(2.0)))
 
 
-def black_scholes_price(spot, strike, years, iv, option_type):
+def black_scholes_price(spot, strike, years, iv, option_type, rate=RISK_FREE_RATE):
     spot = np.asarray(spot, dtype=float)
     strike, years, iv = float(strike), max(float(years), 1e-10), max(float(iv), 1e-4)
     if not np.isfinite(strike) or strike <= 0:
         raise ValueError("Strike must be positive and finite.")
     if option_type not in ("CE", "PE"):
         raise ValueError("Option type must be CE or PE.")
+    rate = float(rate)
+    if not np.isfinite(rate):
+        raise ValueError("Risk-free rate must be finite.")
     root_t = math.sqrt(years)
     d1 = (np.log(np.maximum(spot, 1e-9) / strike) +
-          (RISK_FREE_RATE + 0.5 * iv * iv) * years) / (iv * root_t)
+          (rate + 0.5 * iv * iv) * years) / (iv * root_t)
     d2 = d1 - iv * root_t
     if option_type == "CE":
-        price = spot * normal_cdf(d1) - strike * math.exp(-RISK_FREE_RATE * years) * normal_cdf(d2)
+        price = spot * normal_cdf(d1) - strike * math.exp(-rate * years) * normal_cdf(d2)
         intrinsic = np.maximum(spot - strike, 0)
     else:
-        price = strike * math.exp(-RISK_FREE_RATE * years) * normal_cdf(-d2) - spot * normal_cdf(-d1)
+        price = strike * math.exp(-rate * years) * normal_cdf(-d2) - spot * normal_cdf(-d1)
         intrinsic = np.maximum(strike - spot, 0)
     return np.maximum(price, intrinsic)
+
+def black_scholes_greeks(spot, strike, years, iv, option_type, rate=RISK_FREE_RATE):
+    """Return European option premium and Greeks for a scalar spot price."""
+    spot, strike, years, iv, rate = map(float, (spot, strike, years, iv, rate))
+    if not all(np.isfinite(value) for value in (spot, strike, years, iv, rate)):
+        return None
+    if spot <= 0 or strike <= 0 or years <= 0 or iv <= 0:
+        return None
+    if option_type not in ("CE", "PE"):
+        return None
+
+    root_t = math.sqrt(years)
+    sigma_root_t = iv * root_t
+    discount = math.exp(-rate * years)
+    d1 = (math.log(spot / strike) + (rate + 0.5 * iv * iv) * years) / sigma_root_t
+    d2 = d1 - sigma_root_t
+    pdf = math.exp(-0.5 * d1 * d1) / math.sqrt(2.0 * math.pi)
+    cdf_d1 = float(normal_cdf(d1))
+    cdf_d2 = float(normal_cdf(d2))
+
+    if option_type == "CE":
+        delta = cdf_d1
+        theta_annual = -(spot * pdf * iv) / (2.0 * root_t) - rate * strike * discount * cdf_d2
+    else:
+        delta = cdf_d1 - 1.0
+        theta_annual = -(spot * pdf * iv) / (2.0 * root_t) + rate * strike * discount * float(normal_cdf(-d2))
+
+    premium = float(black_scholes_price(np.array([spot]), strike, years, iv, option_type, rate=rate)[0])
+    gamma = pdf / (spot * sigma_root_t)
+    vega = spot * pdf * root_t / 100.0
+    return {
+        "Theoretical premium": premium,
+        "Delta": delta,
+        "Gamma": gamma,
+        "Theta/day": theta_annual / 365.0,
+        "Vega per 1 IV point": vega,
+    }
 
 
 def implied_volatility(premium, spot, strike, years, option_type):
