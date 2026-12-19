@@ -95,3 +95,13 @@ def test_verified_contract_requires_exact_unique_unexpired_master_row():
     expired = _master().assign(expiry="01DEC2026")
     with pytest.raises(ValueError, match="expiry"):
         verified_contract_from_master(expired, "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW)
+
+
+
+def test_verified_contract_rejects_stale_master_timestamp():
+    stale_master_time = NOW - pd.Timedelta(hours=25)
+    with pytest.raises(ValueError, match="master is stale"):
+        verified_contract_from_master(
+            _master(), "NIFTY26DEC25000CE",
+            now=NOW, master_loaded_at=stale_master_time,
+        )
