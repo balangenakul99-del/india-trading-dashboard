@@ -949,7 +949,7 @@ def render_angel_stream_controls(api_key, client_code, jwt, feed_token):
 
 def page_angel_live():
     st.markdown("#### Angel One SmartAPI — read-only connection")
-    st.info("This connector calls only login and market-data endpoints. It contains no place-order, modify-order or cancel-order function. Paper trades remain simulated.")
+    st.info("This connector is read-only market data. Real-money order execution is being built separately and remains locked.")
     saved_api = ""
     try:
         saved_api = st.secrets.get("ANGEL_API_KEY", "")
@@ -1101,15 +1101,6 @@ def page_angel_live():
                                 })
                                 st.session_state["angel_last_chain"] = display
                                 st.session_state["angel_last_chain_raw"] = joined
-                                # Refresh marks for open paper positions linked to a contract token.
-                                if "fno_paper" in st.session_state:
-                                    latest_by_token = {str(row.get("Token")): float(row.get("LTP") or 0) for _, row in display.iterrows()}
-                                    for position in st.session_state["fno_paper"]:
-                                        token = str(position.get("Token", ""))
-                                        if token in latest_by_token and latest_by_token[token] > 0:
-                                            position["Mark"] = latest_by_token[token]
-                                            sign = 1 if position.get("Side") == "BUY" else -1
-                                            position["Unrealised P&L"] = (position["Mark"] - position["Entry"]) * int(position["Lot size"]) * int(position["Lots"]) * sign
                         except Exception as exc:
                             st.error(f"Option-chain snapshot failed: {exc}")
                     if "angel_last_chain" in st.session_state:
@@ -1132,28 +1123,7 @@ def page_angel_live():
                             sr1.metric("Highest displayed Call OI strike", f"{float(call_wall['Strike']):,.2f}")
                             sr2.metric("Highest displayed Put OI strike", f"{float(put_wall['Strike']):,.2f}")
                             st.caption("These are OI concentration reference points within the displayed strikes only, not guaranteed resistance/support levels.")
-                        st.markdown("##### Create a paper trade from this snapshot")
-                        tradable = display[pd.to_numeric(display["LTP"], errors="coerce").fillna(0) > 0].copy()
-                        if not tradable.empty:
-                            with st.form("angel_live_paper_form"):
-                                chosen_symbol = st.selectbox("Contract", tradable["Trading symbol"].astype(str).tolist())
-                                paper_side_live = st.selectbox("Paper side", ["BUY", "SELL"])
-                                paper_lots_live = st.number_input("Lots", min_value=1, max_value=100, value=1, key="angel_paper_lots")
-                                submit_live_paper = st.form_submit_button("Add to F&O paper book")
-                            if submit_live_paper:
-                                chosen_row = tradable[tradable["Trading symbol"].astype(str) == chosen_symbol].iloc[0]
-                                entry_px = float(chosen_row["LTP"])
-                                lot_sz = int(float(chosen_row["Lot size"]))
-                                st.session_state.setdefault("fno_paper", []).append({
-                                    "Symbol": underlying, "Instrument": str(chosen_row["Type"]),
-                                    "Side": paper_side_live, "Strike": float(chosen_row["Strike"]),
-                                    "Expiry": expiry.strftime("%d-%b-%Y"), "Entry": entry_px,
-                                    "Mark": entry_px, "Lot size": lot_sz, "Lots": int(paper_lots_live),
-                                    "Token": str(chosen_row["Token"]), "Trading symbol": chosen_symbol,
-                                    "Unrealised P&L": 0.0,
-                                })
-                                st.success("Paper position added using the displayed Angel One snapshot price.")
-                        st.caption("Snapshot assembled from the daily instrument master plus Angel One FULL quote requests. PCR above covers only the selected strikes. Refresh quotes to update linked paper-position marks; this is not a continuous WebSocket stream.")
+                        st.caption("Snapshot assembled from the daily instrument master plus Angel One FULL quote requests. PCR above covers only the selected strikes; this is a REST snapshot, not a continuous WebSocket stream.")
                     st.markdown("##### Angel One IV and Greeks")
                     greek_expiry = expiry.strftime("%d%b%Y").upper()
                     if st.button("Fetch broker IV & Greeks", key="angel_fetch_greeks"):
