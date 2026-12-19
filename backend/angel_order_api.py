@@ -174,7 +174,10 @@ class AngelOneOrderAPI:
         )
 
     def _post_order_action(self, path: str, payload: dict) -> dict:
-        headers = self.session.headers()
+        try:
+            headers = self.session.headers()
+        except Exception as exc:
+            raise LiveOrderBlocked("Angel One request identity headers are invalid; no order action was sent.") from exc
         try:
             egress = self.transport.verify_egress_ipv6()
         except Exception as exc:
