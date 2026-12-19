@@ -476,8 +476,10 @@ class LiveExecutionCoordinator:
         if broker_order is None:
             raise LiveOrderBlocked("Broker order is absent from the latest order book; reconcile manually.")
         status = str(broker_order.get("orderstatus") or broker_order.get("status") or "").strip().lower()
-        if status in {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}:
-            raise LiveOrderBlocked(f"Broker order is already {status}; refresh positions and trade book.")
+        if status not in {"open", "pending", "trigger pending", "put order req received"}:
+            raise LiveOrderBlocked(
+                f"Broker order status is {status or 'unknown'}; refresh order/trade books before cancellation."
+            )
         timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds")
         self.ledger.record_broker_observation(
             snapshot_type="orders", source_timestamp=timestamp,
