@@ -1,4 +1,4 @@
-"Conservative NSE F&O regular-session verifier.
+"""Conservative NSE F&O regular-session verifier.
 
 The embedded 2026 holiday set is sourced from NSE F&O Circular NSE/FAOP/71777
 dated 12 December 2025. Unknown calendar years and special sessions fail closed.
