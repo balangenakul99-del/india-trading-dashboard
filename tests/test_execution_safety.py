@@ -30,6 +30,18 @@ def test_intent_is_idempotent_and_audited(tmp_path):
     assert len(ledger.events(first["id"])) == 1
 
 
+def test_idempotency_key_reuse_with_different_parameters_is_rejected(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="paper test")
+    ledger.create_intent(idempotency_key="same-key", mode="PAPER",
+                         instrument="NIFTY", side="BUY", quantity=1,
+                         order_type="LIMIT", limit_price=100.0)
+    with pytest.raises(ValueError, match="different order parameters"):
+        ledger.create_intent(idempotency_key="same-key", mode="PAPER",
+                             instrument="BANKNIFTY", side="BUY", quantity=1,
+                             order_type="LIMIT", limit_price=100.0)
+
+
 def test_uncertain_submit_blocks_second_intent_and_survives_restart(tmp_path):
     path = tmp_path / "ledger.sqlite3"
     ledger = ExecutionLedger(path)
