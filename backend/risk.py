@@ -32,8 +32,7 @@ def validate_fno_entry(*, capital=DEFAULT_CAPITAL,
                          deployment_fraction=MAX_DEPLOYMENT_FRACTION,
                          premium=None, lot_size=None, lots=1,
                          open_positions=None, quote_fetched_at=None,
-                         exchange_timestamp_verified=False, now=None,
-                         ):
+                         exchange_timestamp_verified=False, now=None):
     """Validate a long-option research entry. This is not order authorization.
 
     Local API fetch time is not proof of exchange freshness. The caller must
