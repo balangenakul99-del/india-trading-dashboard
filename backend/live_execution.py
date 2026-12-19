@@ -377,6 +377,21 @@ class LiveExecutionCoordinator:
             raise LiveOrderBlocked("Broker filled quantity is invalid; modification is blocked.") from exc
         if quantity < filled:
             raise LiveOrderBlocked("Modified quantity cannot be less than the already-filled quantity.")
+        if intent["side"] == "SELL":
+            try:
+                positions = self.account_api.get_positions()
+                net_quantity = sum(
+                    float(row.get("netqty") or 0)
+                    for row in positions
+                    if isinstance(row, dict)
+                    and str(row.get("exchange", "")).upper() == "NFO"
+                    and str(row.get("tradingsymbol", row.get("symbol", ""))).strip().upper()
+                    == str(contract["symbol"]).strip().upper()
+                )
+            except Exception as exc:
+                raise LiveOrderBlocked("Could not verify the remaining long position for SELL modification.") from exc
+            if not isfinite(net_quantity) or net_quantity < quantity - filled:
+                raise LiveOrderBlocked("Modified SELL quantity exceeds the remaining verified long position.")
 
         self.ledger.record_broker_observation(
             snapshot_type="orders",
