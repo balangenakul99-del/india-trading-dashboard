@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows
+from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows, verified_contract_from_master
 from backend.angel_stream import classify_tick_freshness
 from backend.fno_engine import evaluate_fno_setup
 from backend.nse_session import is_verified_fno_session
@@ -119,6 +119,27 @@ def render_angel_stream_fno_research(load_data):
                         now=now,
                         spot_override=float(index_tick["ltp"]),
                     )
+                selected = result.get("selected_contract")
+                proposal = None
+                if str(result.get("decision", "")).startswith("BUY ") and isinstance(selected, dict):
+                    contract = verified_contract_from_master(
+                        master, selected["Option"], now=now
+                    )
+                    if str(selected.get("Token")) != contract["token"]:
+                        raise ValueError("Research candidate token does not match the Angel One master.")
+                    proposal = {
+                        "created_at": now.isoformat(),
+                        "source": "ANGEL_ONE_MASTER",
+                        "contract": contract,
+                        "side": "BUY",
+                        "quantity": contract["lot_size"],
+                        "limit_price": float(selected["Suggested limit"]),
+                        "budget": effective_budget,
+                        "account_snapshot_at": account_snapshot["captured_at"],
+                        "research_only": True,
+                        "execution_ready": False,
+                    }
+                st.session_state["live_candidate_proposal"] = proposal
                 st.session_state["angel_stream_scenario_result"] = {
                     "result": result,
                     "index_tick": index_tick,
