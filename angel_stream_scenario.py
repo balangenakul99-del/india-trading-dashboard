@@ -23,7 +23,7 @@ def render_angel_stream_fno_research(load_data):
         st.caption(
             "Uses Angel One exchange-timestamped index and subscribed NFO option ticks. "
             "Yahoo Finance supplies historical candles for technical context only. "
-            "This panel is research-only: it does not place paper or live orders."
+            "This panel is research-only: it does not place orders."
         )
         manager = st.session_state.get("angel_stream_manager")
         master = st.session_state.get("angel_master_df")
