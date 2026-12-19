@@ -15,6 +15,7 @@ from fno_auto import page_auto_fno
 from ai_scenario_lab import page_scenario_lab
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
+from backend.option_selection import black_scholes_greeks
 from ui_theme import apply_theme
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -825,37 +826,14 @@ def page_research():
     st.download_button("Download research notes", notes, "market_research_notes.txt", "text/plain")
     st.caption("Data limitations: the sector breadth measure uses a small set of Yahoo sector indices; it is not whole-market breadth. FII/DII, official advances/declines, full option-chain OI shifts and order-book behaviour are not yet integrated. No live orders are placed.")
 
-def normal_cdf(x):
-    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
-
 def black_scholes(spot, strike, days, rate_pct, iv_pct, option_type):
-    """European Black-Scholes estimate; assumes no dividends."""
+    """European Black-Scholes estimate and Greeks; assumes no dividends."""
     if spot <= 0 or strike <= 0 or days <= 0 or iv_pct <= 0:
         return None
-    t = days / 365.0
-    r = rate_pct / 100.0
-    sigma = iv_pct / 100.0
-    root_t = math.sqrt(t)
-    d1 = (math.log(spot / strike) + (r + 0.5 * sigma * sigma) * t) / (sigma * root_t)
-    d2 = d1 - sigma * root_t
-    pdf = math.exp(-0.5 * d1 * d1) / math.sqrt(2.0 * math.pi)
-    if option_type == "CE":
-        price = spot * normal_cdf(d1) - strike * math.exp(-r * t) * normal_cdf(d2)
-        delta = normal_cdf(d1)
-    else:
-        price = strike * math.exp(-r * t) * normal_cdf(-d2) - spot * normal_cdf(-d1)
-        delta = normal_cdf(d1) - 1.0
-    gamma = pdf / (spot * sigma * root_t)
-    vega = spot * pdf * root_t / 100.0
-    theta_annual = -(spot * pdf * sigma) / (2 * root_t)
-    if option_type == "CE":
-        theta_annual -= r * strike * math.exp(-r * t) * normal_cdf(d2)
-    else:
-        theta_annual += r * strike * math.exp(-r * t) * normal_cdf(-d2)
-    theta_daily = theta_annual / 365.0
-    return {"Theoretical premium": price, "Delta": delta, "Gamma": gamma,
-            "Theta/day": theta_daily, "Vega per 1 IV point": vega}
-
+    return black_scholes_greeks(
+        spot, strike, days / 365.0, iv_pct / 100.0, option_type,
+        rate=rate_pct / 100.0,
+    )
 
 # Angel One documents this v2 host for IPv4/IPv6 SmartAPI access.
 # Zero IP order-only proxy routing will be added separately; read-only calls stay direct.
