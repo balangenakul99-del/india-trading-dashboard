@@ -19,7 +19,7 @@ def test_budget_cap_and_verified_contract_are_required():
 
 
 def test_unverified_exchange_timestamp_blocks_entry():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         premium=10, lot_size=65, lots=1, open_positions=0,
         quote_fetched_at=NOW, exchange_timestamp_verified=False, now=NOW,
     )
@@ -28,7 +28,7 @@ def test_unverified_exchange_timestamp_blocks_entry():
 
 
 def test_budget_excess_blocks_entry():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         premium=28, lot_size=65, lots=1, open_positions=0,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
     )
@@ -36,7 +36,7 @@ def test_budget_excess_blocks_entry():
 
 
 def test_missing_lot_size_blocks_entry():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         premium=10, lot_size=None, lots=1, open_positions=0,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
     )
@@ -64,7 +64,7 @@ def test_conflicting_technical_bias_is_no_trade():
 
 
 def test_unknown_open_position_state_blocks_entry():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         premium=10, lot_size=65, lots=1,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
     )
@@ -73,7 +73,7 @@ def test_unknown_open_position_state_blocks_entry():
 
 
 def test_fractional_open_position_count_is_invalid():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         premium=10, lot_size=65, lots=1, open_positions=0.5,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
     )
