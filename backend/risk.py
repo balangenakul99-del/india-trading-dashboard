@@ -28,13 +28,13 @@ def _positive_integer(value, label):
     return int(number)
 
 
-def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
+def validate_fno_entry(*, capital=DEFAULT_CAPITAL,
                          deployment_fraction=MAX_DEPLOYMENT_FRACTION,
                          premium=None, lot_size=None, lots=1,
                          open_positions=None, quote_fetched_at=None,
                          exchange_timestamp_verified=False, now=None,
-                         is_paper=True):
-    """Validate an entry; never places an order. Missing evidence blocks entry.
+                         ):
+    """Validate a long-option research entry. This is not order authorization.
 
     Local API fetch time is not proof of exchange freshness. The caller must
     independently verify an exchange timestamp before automated execution.
@@ -46,8 +46,6 @@ def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
     except ValueError as exc:
         cap, deploy = 0.0, 0.0
         reasons.append(str(exc))
-    if not is_paper:
-        reasons.append("Only paper trading is permitted.")
     if cap <= 0 or cap > DEFAULT_CAPITAL + 1e-9:
         reasons.append(f"Capital must be positive and cannot exceed ₹{DEFAULT_CAPITAL:.0f}.")
     if not 0 < deploy <= MAX_DEPLOYMENT_FRACTION:
