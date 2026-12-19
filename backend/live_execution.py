@@ -684,10 +684,12 @@ class LiveExecutionCoordinator:
         trigger_price: float,
         limit_price: float,
         quantity: int,
+        reference_ltp: float,
+        reference_quote_at: str,
         product_type: str = "INTRADAY",
         user_confirmed: bool = False,
     ) -> dict:
-        """Attach a broker-hosted stop-loss-limit SELL to an existing long NFO position."""
+        """Attach a broker-hosted stop-loss-limit SELL using a fresh option quote."""
         if user_confirmed is not True:
             raise LiveOrderBlocked("Explicit confirmation for this exact protective stop-loss is required.")
         self._validate_master_contract(contract, require_fresh_candidate=False)
@@ -696,6 +698,8 @@ class LiveExecutionCoordinator:
             trigger_price=trigger_price,
             limit_price=limit_price,
             quantity=quantity,
+            reference_ltp=reference_ltp,
+            reference_quote_at=reference_quote_at,
             product_type=product_type,
         )
         account_preflight = self._verify_exit_capacity(
