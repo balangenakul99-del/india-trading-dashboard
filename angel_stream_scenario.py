@@ -155,6 +155,7 @@ def render_angel_stream_fno_research(load_data):
                     "horizon_bars": int(horizon),
                 }
             except Exception as exc:
+                st.session_state.pop("live_candidate_proposal", None)
                 st.session_state.pop("angel_stream_scenario_result", None)
                 st.error(f"Angel One analysis stopped safely: {type(exc).__name__}: {exc}")
 
@@ -167,6 +168,7 @@ def render_angel_stream_fno_research(load_data):
             or saved.get("deployment_pct") != int(deploy)
             or saved.get("horizon_bars") != int(horizon)
         ):
+            st.session_state.pop("live_candidate_proposal", None)
             st.info("Subscribe fresh CE/PE contracts in the Angel One page, then run the analysis.")
             return
         result = saved["result"]
