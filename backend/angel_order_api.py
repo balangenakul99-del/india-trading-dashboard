@@ -6,9 +6,11 @@ and the caller supplies transaction-specific confirmation. It never retries.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -25,6 +27,10 @@ class LiveOrderBlocked(RuntimeError):
 
 class OrderSubmissionUncertain(RuntimeError):
     """The broker submission outcome is ambiguous; reconcile before retrying."""
+
+
+class OrderRejected(RuntimeError):
+    """Angel One returned an explicit, parseable order rejection."""
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,13 @@ class AngelOneSession:
         }
         if any(not str(value).strip() for value in values.values()):
             raise ValueError("Angel One session headers are incomplete.")
+        for label, address in (("local", self.client_local_ip), ("public", self.client_public_ip)):
+            try:
+                ipaddress.ip_address(address)
+            except ValueError as exc:
+                raise ValueError(f"Angel One client {label} IP address is invalid.") from exc
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\\1[0-9A-Fa-f]{2}){4}", self.mac_address):
+            raise ValueError("Angel One MAC address must contain six hexadecimal octets.")
         return values
 
 
@@ -185,7 +198,7 @@ class AngelOneOrderAPI:
             )
         if not isinstance(body, dict) or body.get("status") is not True:
             message = body.get("message", "No broker detail returned.") if isinstance(body, dict) else "Unexpected broker response."
-            raise RuntimeError(f"Angel One rejected the order: {str(message)[:240]}")
+            raise OrderRejected(f"Angel One rejected the order: {str(message)[:240]}")
         data = body.get("data") or {}
         order_id = str(data.get("orderid", "")).strip()
         if not order_id:
