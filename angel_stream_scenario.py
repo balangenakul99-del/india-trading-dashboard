@@ -29,8 +29,8 @@ def render_angel_stream_fno_research(load_data):
         master = st.session_state.get("angel_master_df")
         if manager is None or master is None or master.empty:
             st.info(
-                "First open Angel One SmartAPI, load the Angel One contract master, "
-                "start the index WebSocket, and subscribe the CE/PE contracts you want to analyse."
+                "First open Live F&O Execution, connect Angel One, load the contract master, refresh the read-only "
+                "account snapshot, start the index WebSocket, and subscribe the CE/PE contracts you want to analyse."
             )
             return
 
