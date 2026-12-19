@@ -1,7 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from backend.risk import validate_paper_entry
+from backend.risk import validate_fno_entry
 from backend.decision import assess_option_candidate
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -9,7 +9,7 @@ NOW = datetime(2026, 12, 14, 11, 0, tzinfo=IST)
 
 
 def test_budget_cap_and_verified_contract_are_required():
-    result = validate_paper_entry(
+    result = validate_fno_entry(
         capital=1500, deployment_fraction=0.90, premium=10,
         lot_size=65, lots=1, open_positions=0,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
