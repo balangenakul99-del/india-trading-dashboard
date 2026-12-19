@@ -458,3 +458,37 @@ def test_cancelled_order_with_partial_fill_remains_position_managed(tmp_path):
     )
     assert result["reconciled"][0]["state"] == "PARTIALLY_FILLED"
     assert ledger.unresolved_orders()[0]["state"] == "PARTIALLY_FILLED"
+
+
+
+def test_sell_order_modification_cannot_exceed_remaining_position(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-SELL-1", "exchange": "NFO",
+            "orderstatus": "open", "filledshares": "20",
+        }],
+        trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"],
+            "netqty": "40",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = ledger.create_intent(
+        idempotency_key="sell-modify", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="SELL", quantity=65,
+        order_type="LIMIT", limit_price=12.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(
+        intent["id"], "ACKNOWLEDGED", event_type="ack",
+        broker_order_id="ANGEL-SELL-1",
+    )
+
+    with pytest.raises(LiveOrderBlocked, match="remaining verified long position"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=11.95, quantity=65, user_confirmed=True,
+        )
+    assert api.calls == 0
