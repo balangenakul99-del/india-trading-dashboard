@@ -29,7 +29,7 @@ def test_unverified_exchange_timestamp_blocks_entry():
 
 def test_budget_excess_blocks_entry():
     result = validate_paper_entry(
-        premium=21, lot_size=65, lots=1, open_positions=0,
+        premium=28, lot_size=65, lots=1, open_positions=0,
         quote_fetched_at=NOW, exchange_timestamp_verified=True, now=NOW,
     )
     assert not result["allowed"]
