@@ -39,7 +39,7 @@ def _result(decision, reasons, technical, scenario_meta=None, **extra):
         "reasons": list(reasons),
         "technical": technical,
         "scenario_meta": scenario_meta,
-        "paper_only": True,
+        "research_only": True,
         "order_submitted": False,
         **extra,
     }
