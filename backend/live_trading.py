@@ -12,14 +12,14 @@ LIVE_BLOCKERS = (
     "Live routing remains disabled by default; the transaction-specific order confirmation UI is not implemented.",
     "The adapter supports one-lot BUY-to-open, position-verified SELL-to-close, LIMIT modification and cancellation; broker-side stop-loss/target orders and complete automated exit management are not implemented.",
     "The broker adapter and coordinator are not yet integrated with the AI strategy or a supervised execution worker.",
-    "Zero IP egress is checked before each order, but the actual registered Angel One static IPv6 has not yet been verified from this running application.",
+    "The user has confirmed Angel One approval for the static-IP route; runtime Zero IP egress is still checked against the configured IPv6 before each order.",
     "The new broker account snapshots and reconciliation path have unit tests but have not been exercised against the user's live Angel One account.",
     "The NSE F&O calendar currently supports 2026 only; unknown years and special sessions fail closed.",
     "Angel One stream research now validates exchange timestamps and a fresh instrument master, but the candidate is not yet connected to execution and quote/price checks must be repeated immediately before any order.",
     "The broker order book, trade book, positions, RMS, partial fills, and restart recovery need an end-to-end live-account validation.",
     "Brokerage, statutory charges, spread, slippage and realized P&L are not yet included in the end-to-end budget and risk model.",
     "The execution process is not yet a supervised, single-instance, restart-safe worker with durable local storage and tested crash recovery.",
-    "Broker order-rate limits, tagging, product-type settings, and the approved static-IP route need final account-specific compliance verification.",
+    "Broker order-rate limits, algo tagging and product-type settings still need final account-specific compliance verification.",
     "No real-money order has been submitted by this application; do not enable unattended execution until every blocker is cleared.",
 )
 
