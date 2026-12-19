@@ -77,6 +77,34 @@ def render_angel_stream_fno_research(load_data):
                 if not snapshot.get("thread_alive") or str(snapshot.get("status", "")).lower() != "connected":
                     raise ValueError("Angel One WebSocket is not connected. Restart the stream and wait for its connected status.")
                 now = datetime.now(IST)
+                account_snapshot = st.session_state.get("angel_account_snapshot")
+                if not account_snapshot:
+                    raise ValueError("Refresh the read-only Angel One account snapshot before analysing entries.")
+                snapshot_time = datetime.fromisoformat(account_snapshot["captured_at"])
+                if snapshot_time.tzinfo is None or (now - snapshot_time.astimezone(IST)).total_seconds() > 30:
+                    raise ValueError("Angel One account snapshot is stale. Refresh order book, positions and RMS.")
+                positions = account_snapshot.get("positions")
+                orders = account_snapshot.get("orders")
+                if not isinstance(positions, list) or not isinstance(orders, list):
+                    raise ValueError("Angel One account snapshot is incomplete.")
+                open_positions = 0
+                for position in positions:
+                    if not isinstance(position, dict):
+                        raise ValueError("Angel One position snapshot contains an invalid row.")
+                    if str(position.get("exchange", "")).upper() == "NFO":
+                        net_quantity = float(position.get("netqty") or 0)
+                        if not math.isfinite(net_quantity):
+                            raise ValueError("Angel One NFO position quantity is invalid.")
+                        if net_quantity != 0:
+                            open_positions += 1
+                terminal = {"complete", "completed", "filled", "cancelled", "canceled", "rejected"}
+                for order in orders:
+                    if not isinstance(order, dict):
+                        raise ValueError("Angel One order snapshot contains an invalid row.")
+                    if str(order.get("exchange", "")).upper() == "NFO":
+                        status = str(order.get("orderstatus") or order.get("status") or "").lower()
+                        if status not in terminal:
+                            raise ValueError("An NFO broker order is pending. Reconcile it before considering another entry.")
                 index_tick = fresh_index_tick(ticks, underlying, now=now)
                 option_rows, rejected = fresh_option_rows(
                     master, ticks, underlying, expiry, now=now
@@ -91,9 +119,9 @@ def render_angel_stream_fno_research(load_data):
                         candles_15m=candles_15m,
                         candles_60m=candles_60m,
                         option_rows=option_rows,
-                        capital=min(float(budget), 1500.0),
+                        capital=min(float(budget), 2000.0),
                         deployment_fraction=min(float(deploy) / 100.0, 0.90),
-                        open_positions=None,
+                        open_positions=open_positions,
                         quote_fetched_at=None,
                         exchange_timestamp_verified=True,
                         scenario_count=1000,
@@ -108,7 +136,7 @@ def render_angel_stream_fno_research(load_data):
                     "rejected": rejected,
                     "underlying": underlying,
                     "expiry": str(expiry),
-                    "analysed_at": now.isoformat(),
+                    "analysed_at": now.isoformat(),\n                    "account_snapshot_at": account_snapshot["captured_at"],
                     "budget": float(budget),
                     "deployment_pct": int(deploy),
                     "horizon_bars": int(horizon),
@@ -180,6 +208,6 @@ def render_angel_stream_fno_research(load_data):
         for reason in result.get("reasons", []):
             st.write("• " + str(reason))
         st.caption(
-            "Position count is deliberately unknown in this experimental stream workflow, "
-            "so the paper-entry risk gate remains locked. No order is sent."
+            "Account positions and pending orders were checked from a fresh Angel One snapshot. "
+            "This is still research-only; no order is sent."
         )
