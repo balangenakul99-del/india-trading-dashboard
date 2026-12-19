@@ -34,6 +34,12 @@ class FakeOrderAPI:
             raise self.error
         return self.result
 
+    def modify_limit_order(self, **kwargs):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.result
+
 
 def make_coordinator(tmp_path, api, account_api=None):
     ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
@@ -362,5 +368,57 @@ def test_cancel_requires_confirmation_and_known_open_order(tmp_path):
     with pytest.raises(LiveOrderBlocked, match="already complete"):
         coordinator.cancel_confirmed_order(
             intent_id=intent["id"], user_confirmed=True
+        )
+    assert api.calls == 0
+
+
+
+def test_modify_open_order_is_reconciled_after_broker_ack(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+            "filledshares": "0",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    result = coordinator.modify_confirmed_limit_order(
+        intent_id=intent["id"], contract=CONTRACT,
+        price=10.05, quantity=65, budget=1500, user_confirmed=True,
+    )
+
+    assert result["modify_requested"] is True
+    assert result["reconciliation"]["reconciled"][0]["state"] == "ACKNOWLEDGED"
+    assert ledger.unresolved_orders()[0]["state"] == "ACKNOWLEDGED"
+    assert api.calls == 1
+
+
+def test_modify_cannot_increase_quantity_or_touch_closed_orders(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+            "filledshares": "0",
+        }],
+        trades=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+
+    with pytest.raises(LiveOrderBlocked, match="cannot increase"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=130, budget=1500, user_confirmed=True,
+        )
+    assert api.calls == 0
+
+    account.orders[0]["orderstatus"] = "complete"
+    with pytest.raises(LiveOrderBlocked, match="cannot be modified"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=65, budget=1500, user_confirmed=True,
         )
     assert api.calls == 0
