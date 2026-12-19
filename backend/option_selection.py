@@ -138,7 +138,7 @@ def _quote_age(quote_time, now=None):
 
 
 def rank_option_candidates(paths, spot, option_rows, horizon_bars,
-                           budget=1500.0, deploy_pct=90.0, now=None):
+                           budget=2000.0, deploy_pct=90.0, now=None):
     """Rank option contracts from simulated paths; does not authorize execution.
 
     Requires lot size and tick size from the instrument master. No guessed
