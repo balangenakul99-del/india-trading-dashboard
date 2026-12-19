@@ -130,7 +130,7 @@ def test_successful_response_returns_broker_order_id():
         session=session(), transport=transport, kill_switch=KillSwitch(),
         live_enabled=True,
     )
-    result = api.place_limit_order(valid_payload(), user_confirmed=True)
+    result = api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert result["order_id"] == "ANGEL-123"
     assert len(transport.calls) == 1
 
@@ -142,7 +142,7 @@ def test_transport_error_is_uncertain_and_never_retried():
         live_enabled=True,
     )
     with pytest.raises(OrderSubmissionUncertain, match="Reconcile"):
-        api.place_limit_order(valid_payload(), user_confirmed=True)
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert len(transport.calls) == 1
 
 
