@@ -1,6 +1,7 @@
 """Angel One stream-backed F&O research panel; never submits orders."""
-import math
 from __future__ import annotations
+
+import math
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -85,7 +86,6 @@ def render_angel_stream_fno_research(load_data):
                 snapshot_age = (now - snapshot_time.astimezone(IST)).total_seconds() if snapshot_time.tzinfo else float("inf")
                 if snapshot_age < -2 or snapshot_age > 30:
                     raise ValueError("Angel One account snapshot is stale or from the future. Refresh order book, positions and RMS.")
-                    raise ValueError("Angel One account snapshot is stale. Refresh order book, positions and RMS.")
                 positions = account_snapshot.get("positions")
                 orders = account_snapshot.get("orders")
                 if not isinstance(positions, list) or not isinstance(orders, list):
