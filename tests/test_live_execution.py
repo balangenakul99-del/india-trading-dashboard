@@ -858,3 +858,46 @@ def test_local_modify_block_restores_prior_known_order_state(tmp_path):
     current = next(row for row in ledger.unresolved_orders() if row["id"] == intent["id"])
     assert current["state"] == "ACKNOWLEDGED"
     assert ledger.events(intent["id"])[-1]["event_type"] == "LOCAL_MODIFY_BLOCKED"
+
+def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    partial_buy = ledger.create_intent(
+        idempotency_key="partial-buy-close", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=65,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(partial_buy["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(partial_buy["id"], "ACKNOWLEDGED", event_type="ack",
+                       broker_order_id="ANGEL-BUY-PARTIAL")
+    ledger.transition(partial_buy["id"], "PARTIALLY_FILLED", event_type="partial")
+
+    exit_intent = ledger.create_intent(
+        idempotency_key="partial-buy-close-exit", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="SELL", quantity=65,
+        order_type="LIMIT", limit_price=9.5, allow_live=True,
+        allow_exit_from_partial_fill=True,
+    )
+    ledger.transition(exit_intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(exit_intent["id"], "ACKNOWLEDGED", event_type="ack",
+                      broker_order_id="ANGEL-SELL-CLOSE")
+
+    account = FakeAccountAPI(
+        orders=[
+            {"orderid": "ANGEL-BUY-PARTIAL", "exchange": "NFO",
+             "tradingsymbol": CONTRACT["symbol"], "orderstatus": "cancelled",
+             "filledshares": "30"},
+            {"orderid": "ANGEL-SELL-CLOSE", "exchange": "NFO",
+             "tradingsymbol": CONTRACT["symbol"], "orderstatus": "complete",
+             "filledshares": "65"},
+        ],
+        trades=[
+            {"orderid": "ANGEL-BUY-PARTIAL", "fillsize": "30"},
+            {"orderid": "ANGEL-SELL-CLOSE", "fillsize": "65"},
+        ],
+        positions=[],
+    )
+    result = coordinator.reconcile_broker_state(account_api=account)
+    closed = next(row for row in result["reconciled"] if row["intent_id"] == partial_buy["id"])
+    assert closed["state"] == "CLOSED"
+    assert all(row["id"] != partial_buy["id"] for row in ledger.unresolved_orders())
