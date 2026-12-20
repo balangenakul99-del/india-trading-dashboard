@@ -963,7 +963,13 @@ def page_angel_live():
             if stream_manager is not None:
                 stream_manager.stop()
                 st.session_state.pop("angel_stream_manager", None)
-            for key in ["angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time", "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal", "angel_stream_scenario_result", "angel_master_loaded_at"]:
+            for key in [
+                "angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time",
+                "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal",
+                "angel_stream_scenario_result", "angel_master_loaded_at", "angel_master_df",
+                "angel_stream_option_tokens", "angel_last_chain", "angel_last_chain_raw",
+                "angel_greeks", "angel_pcr", "angel_oi",
+            ]:
                 st.session_state.pop(key, None)
             st.rerun()
     else:
