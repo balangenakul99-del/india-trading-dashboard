@@ -10,7 +10,6 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -232,15 +231,14 @@ class AngelOneOrderAPI:
         session: AngelOneSession,
         transport: ZeroIPOrderTransport,
         kill_switch,
-        live_enabled: bool | None = None,
+        live_enabled: bool = False,
     ):
         self.session = session
         self.transport = transport
         self.kill_switch = kill_switch
-        self.live_enabled = (
-            str(os.getenv("ITD_LIVE_ORDER_ROUTING_ENABLED", "")).lower() == "true"
-            if live_enabled is None else bool(live_enabled)
-        )
+        # Configuration/environment variables must never unlock live routing.
+        # The application must pass an explicit release-gate boolean.
+        self.live_enabled = live_enabled is True
 
     def _post_order_action(self, path: str, payload: dict) -> dict:
         try:
