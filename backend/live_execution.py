@@ -575,8 +575,9 @@ class LiveExecutionCoordinator:
             broker_order_id=order_id,
             detail={"new_price": price, "new_quantity": quantity},
         )
-        # Any exception leaves the intent UNKNOWN; the broker may have applied
-        # the modification despite a lost response. Never retry automatically.
+        # The intent is UNKNOWN before transport: a lost response may mean the
+        # broker applied the change. Only definite pre-send/rejection errors
+        # restore the last broker-known state.
         try:
             result = self.order_api.modify_limit_order(
                 order_id=order_id,
@@ -595,7 +596,7 @@ class LiveExecutionCoordinator:
             # should leave the order UNKNOWN.
             self.ledger.transition(
                 intent_id, intent["state"],
-                event_type="LOCAL_MODIFY_BLOCKED",
+                event_type="MODIFY_NOT_APPLIED",
                 broker_order_id=order_id,
                 last_error=str(exc)[:500],
             )
