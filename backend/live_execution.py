@@ -530,16 +530,28 @@ class LiveExecutionCoordinator:
         )
         # Any exception leaves the intent UNKNOWN; the broker may have applied
         # the modification despite a lost response. Never retry automatically.
-        result = self.order_api.modify_limit_order(
-            order_id=order_id,
-            contract=contract,
-            side=intent["side"],
-            price=price,
-            quantity=quantity,
-            budget=budget,
-            product_type=product_type,
-            user_confirmed=True,
-        )
+        try:
+            result = self.order_api.modify_limit_order(
+                order_id=order_id,
+                contract=contract,
+                side=intent["side"],
+                price=price,
+                quantity=quantity,
+                budget=budget,
+                product_type=product_type,
+                user_confirmed=True,
+            )
+        except (LiveOrderBlocked, ValueError) as exc:
+            # These adapter errors are raised before transport sends a request.
+            # Restore the broker-known state; only transport/response ambiguity
+            # should leave the order UNKNOWN.
+            self.ledger.transition(
+                intent_id, intent["state"],
+                event_type="LOCAL_MODIFY_BLOCKED",
+                broker_order_id=order_id,
+                last_error=str(exc)[:500],
+            )
+            raise
         reconciliation = self.reconcile_broker_state(account_api=self.account_api)
         return {
             "intent_id": intent_id,
@@ -676,6 +688,7 @@ class LiveExecutionCoordinator:
             order_type="LIMIT",
             limit_price=float(payload["price"]),
             allow_live=True,
+            allow_exit_from_partial_fill=True,
         )
         if intent["state"] != "CREATED":
             raise LiveOrderBlocked(
