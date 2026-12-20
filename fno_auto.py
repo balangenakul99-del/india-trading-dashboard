@@ -610,7 +610,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
                 and -2 <= proposal_age <= 30
                 and 0 < limit_price <= reference_ltp
                 and estimated_outlay <= budget
-                and quantity > 0 and quantity % lot_size == 0
+                and lot_size > 0 and quantity > 0 and quantity % lot_size == 0
                 and tick_aligned
             )
             p1, p2, p3 = st.columns(3)
