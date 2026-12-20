@@ -237,7 +237,7 @@ def test_live_sell_limit_order_sends_sell_transaction_type():
 
 
 
-def test_cancel_is_allowed_with_kill_switch_on_and_routing_disabled():
+def test_cancel_is_allowed_with_live_routing_enabled_and_kill_switch_on():
     response = SimpleNamespace(
         status=200,
         data=json.dumps({
@@ -248,13 +248,25 @@ def test_cancel_is_allowed_with_kill_switch_on_and_routing_disabled():
     transport = FakeTransport(response=response)
     api = AngelOneOrderAPI(
         session=session(), transport=transport, kill_switch=KillSwitch(True),
-        live_enabled=False,
+        live_enabled=True,
     )
     result = api.cancel_order(order_id="ANGEL-CANCEL-1", user_confirmed=True)
     assert result["order_id"] == "ANGEL-CANCEL-1"
     path, payload, _headers = transport.calls[0]
     assert path.endswith("/cancelOrder")
     assert payload == {"variety": "NORMAL", "orderid": "ANGEL-CANCEL-1"}
+
+
+
+def test_cancel_is_blocked_when_live_routing_is_disabled():
+    transport = FakeTransport()
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(True),
+        live_enabled=False,
+    )
+    with pytest.raises(LiveOrderBlocked, match="disabled"):
+        api.cancel_order(order_id="ANGEL-CANCEL-LOCKED", user_confirmed=True)
+    assert transport.calls == []
 
 
 def test_modify_requires_live_gate_and_uses_verified_contract_fields():
@@ -384,7 +396,7 @@ def test_stoploss_cancel_uses_stoploss_variety():
     transport = FakeTransport(response=response)
     api = AngelOneOrderAPI(
         session=session(), transport=transport, kill_switch=KillSwitch(True),
-        live_enabled=False,
+        live_enabled=True,
     )
     api.cancel_order(order_id="ANGEL-SL-1", variety="STOPLOSS", user_confirmed=True)
     assert transport.calls[0][1] == {"variety": "STOPLOSS", "orderid": "ANGEL-SL-1"}
