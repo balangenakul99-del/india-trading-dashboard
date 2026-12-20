@@ -837,3 +837,24 @@ def test_local_stop_validation_failure_is_rejected_not_marked_unknown(tmp_path):
         )
     assert ledger.unresolved_orders() == []
     assert ledger.events(1)[-1]["to_state"] == "REJECTED"
+
+def test_local_modify_block_restores_prior_known_order_state(tmp_path):
+    api = FakeOrderAPI(error=LiveOrderBlocked("live routing disabled"))
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO", "orderstatus": "open",
+            "filledshares": "0",
+        }],
+        trades=[],
+        positions=[],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    intent = create_acknowledged_intent(ledger)
+    with pytest.raises(LiveOrderBlocked, match="live routing disabled"):
+        coordinator.modify_confirmed_limit_order(
+            intent_id=intent["id"], contract=CONTRACT,
+            price=10.05, quantity=65, budget=1500, user_confirmed=True,
+        )
+    current = next(row for row in ledger.unresolved_orders() if row["id"] == intent["id"])
+    assert current["state"] == "ACKNOWLEDGED"
+    assert ledger.events(intent["id"])[-1]["event_type"] == "LOCAL_MODIFY_BLOCKED"
