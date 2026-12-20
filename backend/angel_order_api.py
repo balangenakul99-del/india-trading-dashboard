@@ -365,7 +365,9 @@ class AngelOneOrderAPI:
         return self._post_order_action(MODIFY_ORDER_PATH, payload)
 
     def cancel_order(self, *, order_id: str, variety: str = "NORMAL", user_confirmed: bool = False) -> dict:
-        """Cancel an existing normal order; allowed even when the kill switch is ON."""
+        """Cancel an existing order with live routing enabled, even if entries are killed."""
+        if not self.live_enabled:
+            raise LiveOrderBlocked("Live order routing is disabled in application configuration.")
         if user_confirmed is not True:
             raise LiveOrderBlocked("Explicit confirmation is required to cancel this broker order.")
         broker_id = str(order_id or "").strip()
