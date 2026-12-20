@@ -89,3 +89,18 @@ If these optional values are not supplied, the local runtime attempts to discove
 - Unsupported exchange-calendar years and special sessions fail closed.
 
 This software is not financial advice. F&O trading involves substantial risk and losses can exceed the amount expected from a simple premium-only estimate. Review broker charges, taxes, liquidity, slippage and regulatory requirements before enabling any live execution.
+
+
+### Local execution audit ledger (read-only at this stage)
+
+When the Streamlit app is running directly on Windows, the F&O workspace can
+optionally reconcile Angel One order book, trade book, positions and RMS data
+into `%LOCALAPPDATA%\\IndiaTradingDesk\\execution.sqlite3`. The UI requires
+explicit consent before saving these snapshots. The storage helper refuses
+Linux/hosted runtimes and does not use ephemeral Streamlit Cloud storage.
+
+The SQLite file contains financial account observations and is not application-
+encrypted. Keep it inside the Windows user profile, protect the Windows account,
+and do not upload or sync the database. No broker credentials or session tokens
+are written to this database. This feature is read-only: it does not place,
+modify or cancel orders, and it does not unlock live routing.
