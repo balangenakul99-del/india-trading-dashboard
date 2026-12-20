@@ -166,3 +166,39 @@ def test_live_sell_intent_is_allowed_under_entry_kill_switch(tmp_path):
     )
     assert intent["side"] == "SELL"
     assert ledger.kill_switch_active()
+
+def test_created_intent_reserves_single_order_slot_atomically(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test")
+    ledger.create_intent(
+        idempotency_key="first-created", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    with pytest.raises(RuntimeError, match="unresolved or open order"):
+        ledger.create_intent(
+            idempotency_key="second-created", mode="LIVE", instrument="NIFTY26DEC24000PE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+        )
+
+
+def test_only_matching_partial_buy_can_admit_one_risk_reducing_sell(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    partial = ledger.create_intent(
+        idempotency_key="partial-buy", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(partial["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(partial["id"], "UNKNOWN", event_type="uncertain")
+    ledger.transition(partial["id"], "PARTIALLY_FILLED", event_type="reconciled-partial")
+    exit_intent = ledger.create_intent(
+        idempotency_key="partial-exit", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="SELL", quantity=65, order_type="LIMIT", limit_price=9.5,
+        allow_live=True, allow_exit_from_partial_fill=True,
+    )
+    assert exit_intent["state"] == "CREATED"
+    with pytest.raises(RuntimeError, match="unresolved or open order"):
+        ledger.create_intent(
+            idempotency_key="duplicate-exit", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="SELL", quantity=65, order_type="LIMIT", limit_price=9.4,
+            allow_live=True, allow_exit_from_partial_fill=True,
+        )
