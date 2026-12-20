@@ -572,16 +572,64 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
     for label, passed in readiness:
         st.write(("✓ " if passed else "○ ") + label)
     proposal = st.session_state.get("live_candidate_proposal")
+    st.markdown("**Supervised order preview · non-executable**")
     if proposal:
-        contract = proposal["contract"]
-        st.info(
-            f"Research candidate: {contract['symbol']} · {proposal['quantity']} units · "
-            f"limit estimate ₹{proposal['limit_price']:.2f} · budget ₹{proposal['budget']:.0f}"
-        )
+        contract = proposal.get("contract", {})
+        try:
+            quote_stamp = datetime.fromisoformat(str(proposal["exchange_timestamp"]))
+            master_stamp = datetime.fromisoformat(str(contract["master_loaded_at"]))
+            account_stamp = datetime.fromisoformat(str(proposal["account_snapshot_at"]))
+            created_stamp = datetime.fromisoformat(str(proposal["created_at"]))
+            now = datetime.now(IST)
+            if any(stamp.tzinfo is None for stamp in (quote_stamp, master_stamp, account_stamp, created_stamp)):
+                raise ValueError("A preview timestamp has no timezone.")
+            quote_age = (now - quote_stamp.astimezone(IST)).total_seconds()
+            master_age = (now - master_stamp.astimezone(IST)).total_seconds()
+            account_age = (now - account_stamp.astimezone(IST)).total_seconds()
+            proposal_age = (now - created_stamp.astimezone(IST)).total_seconds()
+            quantity = int(proposal["quantity"])
+            limit_price = float(proposal["limit_price"])
+            reference_ltp = float(proposal["reference_ltp"])
+            estimated_outlay = quantity * limit_price
+            budget = float(proposal["budget"])
+            preview_fresh = (
+                proposal.get("exchange_timestamp_verified") is True
+                and -2 <= quote_age <= 30
+                and -2 <= master_age <= 24 * 60 * 60
+                and -2 <= account_age <= 30
+                and -2 <= proposal_age <= 30
+                and 0 < limit_price <= reference_ltp
+                and estimated_outlay <= budget
+            )
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Contract", str(contract.get("symbol", "Unknown")))
+            p2.metric("Quantity", f"{quantity:,} units")
+            p3.metric("Estimated premium outlay", f"₹{estimated_outlay:,.2f}")
+            p4, p5, p6 = st.columns(3)
+            p4.metric("Reference option LTP", f"₹{reference_ltp:,.2f}")
+            p5.metric("Proposed limit", f"₹{limit_price:,.2f}")
+            p6.metric("Research budget", f"₹{budget:,.0f}")
+            st.caption(
+                f"Exchange quote age {quote_age:.1f}s · instrument master age {master_age:.0f}s · "
+                f"account snapshot age {account_age:.1f}s · candidate age {proposal_age:.1f}s · "
+                f"tick size ₹{float(contract.get('tick_size', 0)):.2f}."
+            )
+            if preview_fresh:
+                st.success("Preview inputs are currently within their freshness and budget checks.")
+            else:
+                st.warning("Preview is stale or fails a price, exchange-timestamp or budget check. Re-run research.")
+            st.warning(
+                "MAXIMUM LOSS IS NOT ESTABLISHED: no user-approved protective stop is configured. "
+                "This is only an estimate of premium outlay, excludes charges/slippage, and cannot be submitted."
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            st.warning(f"Candidate preview unavailable or invalid ({type(exc).__name__}). Re-run fresh research.")
         st.caption(
-            f"Resolved from Angel One instrument master at {contract['master_verified_at']}. "
-            "This candidate is research-only and cannot be submitted from this build."
+            f"Contract resolved from Angel One instrument master at {contract.get('master_verified_at', 'unknown')}. "
+            "This preview has no order-submit control; live routing remains locked."
         )
+    else:
+        st.info("No current research candidate. Run fresh Angel One stream analysis to populate a preview.")
     st.caption(
         "A green readiness item is not permission to trade. The execution engine still needs "
         "a transaction-specific confirmation UI, verified protective-order lifecycle, full strategy "
