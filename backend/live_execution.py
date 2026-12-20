@@ -169,6 +169,22 @@ class LiveExecutionCoordinator:
         reconciled = []
         manual_review = []
         for intent in self.ledger.unresolved_orders():
+            # The coordinator persists SUBMITTING before any network POST. A
+            # CREATED intent therefore proves the process stopped before a
+            # broker request began and can be safely abandoned on recovery.
+            if intent["state"] == "CREATED":
+                self.ledger.transition(
+                    intent["id"], "REJECTED",
+                    event_type="ABANDONED_BEFORE_BROKER_SUBMISSION",
+                    detail={"reason": "Recovered CREATED intent; broker POST was never started."},
+                )
+                reconciled.append({
+                    "intent_id": intent["id"],
+                    "order_id": None,
+                    "state": "REJECTED",
+                    "reason": "Abandoned before broker submission.",
+                })
+                continue
             order_id = str(intent.get("broker_order_id") or "").strip()
             if not order_id:
                 manual_review.append({
