@@ -492,3 +492,13 @@ def test_malformed_post_response_is_uncertain_not_retryable(response):
     with pytest.raises(OrderSubmissionUncertain):
         api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert len(transport.calls) == 1
+
+def test_environment_variable_cannot_unlock_live_order_routing(monkeypatch):
+    monkeypatch.setenv("ITD_LIVE_ORDER_ROUTING_ENABLED", "true")
+    transport = FakeTransport()
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+    )
+    with pytest.raises(LiveOrderBlocked, match="disabled"):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
+    assert transport.calls == []
