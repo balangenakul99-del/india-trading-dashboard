@@ -217,3 +217,12 @@ def test_closed_partial_fill_is_terminal(tmp_path):
     ledger.transition(intent["id"], "CLOSED", event_type="position-flat")
     with pytest.raises(ValueError, match="Illegal order transition"):
         ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="invalid-reopen")
+
+def test_created_intent_is_in_unresolved_recovery_set(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    intent = ledger.create_intent(
+        idempotency_key="created-recovery", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    assert [row["id"] for row in ledger.unresolved_orders()] == [intent["id"]]
