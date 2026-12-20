@@ -275,6 +275,10 @@ class LiveExecutionCoordinator:
                 if str(row.get("exchange", "")).upper() == "NFO"
                 and str(row.get("tradingsymbol", row.get("symbol", ""))).strip().upper() == symbol
             ]
+            # An omitted symbol is not proof of a flat position. Require an
+            # explicit zero-net row from the broker before closing this record.
+            if not matching_positions:
+                continue
             try:
                 net_quantity = sum(float(row.get("netqty") or 0) for row in matching_positions)
             except (TypeError, ValueError, OverflowError):
