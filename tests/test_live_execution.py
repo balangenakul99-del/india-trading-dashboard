@@ -864,7 +864,7 @@ def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
     coordinator, ledger = make_coordinator(tmp_path, api)
     partial_buy = ledger.create_intent(
         idempotency_key="partial-buy-close", mode="LIVE",
-        instrument=CONTRACT["symbol"], side="BUY", quantity=65,
+        instrument=CONTRACT["symbol"], side="BUY", quantity=130,
         order_type="LIMIT", limit_price=10.0, allow_live=True,
     )
     ledger.transition(partial_buy["id"], "SUBMITTING", event_type="submit")
@@ -886,13 +886,13 @@ def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
         orders=[
             {"orderid": "ANGEL-BUY-PARTIAL", "exchange": "NFO",
              "tradingsymbol": CONTRACT["symbol"], "orderstatus": "cancelled",
-             "filledshares": "30"},
+             "filledshares": "65"},
             {"orderid": "ANGEL-SELL-CLOSE", "exchange": "NFO",
              "tradingsymbol": CONTRACT["symbol"], "orderstatus": "complete",
              "filledshares": "65"},
         ],
         trades=[
-            {"orderid": "ANGEL-BUY-PARTIAL", "fillsize": "30"},
+            {"orderid": "ANGEL-BUY-PARTIAL", "fillsize": "65"},
             {"orderid": "ANGEL-SELL-CLOSE", "fillsize": "65"},
         ],
         positions=[],
