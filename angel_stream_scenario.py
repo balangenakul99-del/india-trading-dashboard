@@ -226,7 +226,13 @@ def render_angel_stream_fno_research(load_data):
         st.warning("NO TRADE unless every independent account, session and risk gate passes.")
         for reason in result.get("reasons", []):
             st.write("• " + str(reason))
-        st.caption(
-            "Account positions and pending orders were checked from a fresh Angel One snapshot. "
-            "This is still research-only; no order is sent."
-        )
+        if snapshot_fresh:
+            st.caption(
+                "Account positions and pending orders were checked from a fresh Angel One snapshot. "
+                "This is still research-only; no order is sent."
+            )
+        else:
+            st.caption(
+                "The captured account/market snapshot is stale or invalid. "
+                "This result is research history only; no order is sent."
+            )
