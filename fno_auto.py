@@ -592,14 +592,26 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             reference_ltp = float(proposal["reference_ltp"])
             estimated_outlay = quantity * limit_price
             budget = float(proposal["budget"])
+            lot_size = int(contract["lot_size"])
+            tick_size = float(contract["tick_size"])
+            tick_aligned = (
+                tick_size > 0
+                and abs(limit_price / tick_size - round(limit_price / tick_size)) <= 1e-7
+            )
             preview_fresh = (
-                proposal.get("exchange_timestamp_verified") is True
+                proposal.get("source") == "ANGEL_ONE_MASTER"
+                and contract.get("source") == "ANGEL_ONE_MASTER"
+                and str(contract.get("token", "")).isdigit()
+                and proposal.get("side") == "BUY"
+                and proposal.get("exchange_timestamp_verified") is True
                 and -2 <= quote_age <= 30
                 and -2 <= master_age <= 24 * 60 * 60
                 and -2 <= account_age <= 30
                 and -2 <= proposal_age <= 30
                 and 0 < limit_price <= reference_ltp
                 and estimated_outlay <= budget
+                and quantity > 0 and quantity % lot_size == 0
+                and tick_aligned
             )
             p1, p2, p3 = st.columns(3)
             p1.metric("Contract", str(contract.get("symbol", "Unknown")))
@@ -619,8 +631,9 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             else:
                 st.warning("Preview is stale or fails a price, exchange-timestamp or budget check. Re-run research.")
             st.warning(
-                "MAXIMUM LOSS IS NOT ESTABLISHED: no user-approved protective stop is configured. "
-                "This is only an estimate of premium outlay, excludes charges/slippage, and cannot be submitted."
+                "For this long-option BUY, the maximum contractual loss is the full premium outlay "
+                "before charges. No protective stop is configured; a stop-limit can also fail to fill "
+                "in a fast market. This estimate excludes brokerage, taxes and slippage, and cannot be submitted."
             )
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             st.warning(f"Candidate preview unavailable or invalid ({type(exc).__name__}). Re-run fresh research.")
