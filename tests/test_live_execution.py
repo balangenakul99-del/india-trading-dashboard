@@ -977,3 +977,26 @@ def test_stale_reconciliation_cannot_erase_previously_verified_partial_fill(tmp_
     coordinator.reconcile_broker_state(account_api=stale)
     row = next(item for item in ledger.unresolved_orders() if item["id"] == intent["id"])
     assert row["state"] == "PARTIALLY_FILLED"
+
+def test_reconcile_abandons_created_intent_without_broker_submission(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    intent = ledger.create_intent(
+        idempotency_key="crash-before-submit", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=65,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    assert ledger.unresolved_orders()[0]["state"] == "CREATED"
+
+    account = FakeAccountAPI(orders=[], trades=[], positions=[], rms={"availablecash": "1500"})
+    result = coordinator.reconcile_broker_state(account_api=account)
+
+    assert result["reconciled"] == [{
+        "intent_id": intent["id"],
+        "order_id": None,
+        "state": "REJECTED",
+        "reason": "Abandoned before broker submission.",
+    }]
+    assert ledger.unresolved_orders() == []
+    assert ledger.events(intent["id"])[-1]["event_type"] == "ABANDONED_BEFORE_BROKER_SUBMISSION"
+    assert api.calls == 0
