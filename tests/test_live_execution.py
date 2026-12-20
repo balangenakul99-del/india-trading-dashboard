@@ -938,3 +938,36 @@ def test_partial_fill_can_receive_protective_stoploss(tmp_path):
     )
     assert result["order_id"] == "ANGEL-1"
     assert api.calls == 1
+
+def test_stale_reconciliation_cannot_erase_previously_verified_partial_fill(tmp_path):
+    api = FakeOrderAPI()
+    coordinator, ledger = make_coordinator(tmp_path, api)
+    intent = create_acknowledged_intent(ledger)
+    first = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO",
+            "tradingsymbol": CONTRACT["symbol"], "orderstatus": "cancelled",
+            "filledshares": "65",
+        }],
+        trades=[{"orderid": "ANGEL-1", "fillsize": "65"}],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator.reconcile_broker_state(account_api=first)
+    assert ledger.unresolved_orders()[0]["state"] == "PARTIALLY_FILLED"
+
+    stale = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-1", "exchange": "NFO",
+            "tradingsymbol": CONTRACT["symbol"], "orderstatus": "cancelled",
+            "filledshares": "0",
+        }],
+        trades=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator.reconcile_broker_state(account_api=stale)
+    row = next(item for item in ledger.unresolved_orders() if item["id"] == intent["id"])
+    assert row["state"] == "PARTIALLY_FILLED"
