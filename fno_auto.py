@@ -91,6 +91,9 @@ def _build_account_api():
 
 
 def _refresh_account_snapshot():
+    # Never let a failed refresh leave an older account snapshot eligible for readiness.
+    st.session_state.pop("angel_account_snapshot", None)
+    st.session_state["zeroip_egress_verified"] = False
     account_api, transport = _build_account_api()
     egress = transport.verify_egress_ipv6()
     if (
