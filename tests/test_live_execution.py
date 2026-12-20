@@ -901,3 +901,35 @@ def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
     closed = next(row for row in result["reconciled"] if row["intent_id"] == partial_buy["id"])
     assert closed["state"] == "CLOSED"
     assert all(row["id"] != partial_buy["id"] for row in ledger.unresolved_orders())
+
+def test_partial_fill_can_receive_protective_stoploss(tmp_path):
+    api = FakeOrderAPI()
+    account = FakeAccountAPI(
+        orders=[{
+            "orderid": "ANGEL-BUY-PARTIAL", "exchange": "NFO",
+            "orderstatus": "cancelled", "filledshares": "65",
+        }],
+        trades=[{"orderid": "ANGEL-BUY-PARTIAL", "fillsize": "65"}],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "65",
+        }],
+    )
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+    partial = ledger.create_intent(
+        idempotency_key="partial-buy-for-stop", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=130,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(partial["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(partial["id"], "ACKNOWLEDGED", event_type="ack",
+                       broker_order_id="ANGEL-BUY-PARTIAL")
+    ledger.transition(partial["id"], "PARTIALLY_FILLED", event_type="partial")
+    result = coordinator.submit_confirmed_stoploss_sell(
+        idempotency_key="partial-position-stop", contract=CONTRACT,
+        trigger_price=9.50, limit_price=9.40, quantity=65,
+        reference_ltp=10.00,
+        reference_quote_at=datetime.now().astimezone().isoformat(),
+        user_confirmed=True,
+    )
+    assert result["order_id"] == "ANGEL-1"
+    assert api.calls == 1
