@@ -132,7 +132,8 @@ class ExecutionLedger:
     def create_intent(self, *, idempotency_key: str, mode: str, instrument: str,
                       side: str, quantity: int, order_type: str,
                       limit_price: Optional[float] = None,
-                      allow_live: bool = False) -> dict:
+                      allow_live: bool = False,
+                      allow_exit_from_partial_fill: bool = False) -> dict:
         values = [idempotency_key, instrument, order_type]
         if any(not isinstance(v, str) or not v.strip() for v in values):
             raise ValueError("Idempotency key, instrument and order type are required.")
@@ -178,8 +179,22 @@ class ExecutionLedger:
             ).fetchone()
             if side == "BUY" and (not switch or switch["value"] != "OFF"):
                 raise RuntimeError("Persistent kill switch is ON; new BUY intent creation is blocked.")
-            if con.execute("SELECT 1 FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1").fetchone():
-                raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
+            unresolved = con.execute(
+                "SELECT * FROM order_intents WHERE state IN ('CREATED','SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
+            ).fetchall()
+            if unresolved:
+                partial_exit_sources = (
+                    side == "SELL"
+                    and allow_exit_from_partial_fill is True
+                    and all(
+                        row["state"] == "PARTIALLY_FILLED"
+                        and row["side"] == "BUY"
+                        and row["instrument"].strip().upper() == instrument.strip().upper()
+                        for row in unresolved
+                    )
+                )
+                if not partial_exit_sources:
+                    raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
             cur = con.execute(
                 """INSERT INTO order_intents
                    (idempotency_key,mode,instrument,side,quantity,order_type,limit_price,state,created_at,updated_at)
