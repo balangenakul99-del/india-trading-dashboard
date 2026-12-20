@@ -95,7 +95,7 @@ This software is not financial advice. F&O trading involves substantial risk and
 
 When the Streamlit app is running directly on Windows, the F&O workspace can
 optionally reconcile Angel One order book, trade book, positions and RMS data
-into `%LOCALAPPDATA%\\IndiaTradingDesk\\execution.sqlite3`. The UI requires
+into `%LOCALAPPDATA%\\IndiaTradingDesk\\accounts\\<account-hash>\\execution.sqlite3`. The UI requires
 explicit consent before saving these snapshots. The storage helper refuses
 Linux/hosted runtimes and does not use ephemeral Streamlit Cloud storage.
 
