@@ -124,7 +124,7 @@ class ExecutionLedger:
             )
             con.execute(
                 """INSERT INTO order_events(intent_id,from_state,to_state,event_type,detail_json,created_at)
-                   SELECT id,state,state,'KILL_SWITCH',?,? FROM order_intents WHERE state NOT IN ('FILLED','CANCELLED','REJECTED')""",
+                   SELECT id,state,state,'KILL_SWITCH',?,? FROM order_intents WHERE state NOT IN ('FILLED','CANCELLED','REJECTED','CLOSED')""",
                 (_json({"active": active, "reason": reason}), _utc_now()),
             )
             con.commit()
@@ -268,7 +268,7 @@ class ExecutionLedger:
     def unresolved_orders(self) -> list[dict]:
         with self._connection() as con:
             rows = con.execute(
-                "SELECT * FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
+                "SELECT * FROM order_intents WHERE state IN ('CREATED','SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
             ).fetchall()
             return [dict(row) for row in rows]
 
