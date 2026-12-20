@@ -588,8 +588,9 @@ class LiveExecutionCoordinator:
                 product_type=product_type,
                 user_confirmed=True,
             )
-        except (LiveOrderBlocked, ValueError) as exc:
-            # These adapter errors are raised before transport sends a request.
+        except (LiveOrderBlocked, OrderRejected, ValueError) as exc:
+            # These adapter errors are raised before transport sends a request
+            # or represent an explicit broker rejection.
             # Restore the broker-known state; only transport/response ambiguity
             # should leave the order UNKNOWN.
             self.ledger.transition(
@@ -654,6 +655,14 @@ class LiveExecutionCoordinator:
             result = self.order_api.cancel_order(
                 order_id=order_id, variety=variety, user_confirmed=True
             )
+        except (LiveOrderBlocked, OrderRejected, ValueError) as exc:
+            # A local block or explicit broker rejection means the original
+            # order remains in its last broker-known state.
+            self.ledger.transition(
+                intent_id, intent["state"], event_type="CANCEL_NOT_APPLIED",
+                broker_order_id=order_id, last_error=str(exc)[:500],
+            )
+            raise
         except Exception as exc:
             self.ledger.transition(
                 intent_id, "UNKNOWN", event_type="BROKER_CANCEL_OUTCOME_UNCERTAIN",
@@ -785,6 +794,7 @@ class LiveExecutionCoordinator:
             order_type="STOPLOSS_LIMIT",
             limit_price=float(payload["price"]),
             allow_live=True,
+            allow_exit_from_partial_fill=True,
         )
         if intent["state"] != "CREATED":
             raise LiveOrderBlocked(
