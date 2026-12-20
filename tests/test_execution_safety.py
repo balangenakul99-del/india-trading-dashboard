@@ -203,3 +203,17 @@ def test_only_matching_partial_buy_can_admit_one_risk_reducing_sell(tmp_path):
             side="SELL", quantity=65, order_type="LIMIT", limit_price=9.4,
             allow_live=True, allow_exit_from_partial_fill=True,
         )
+
+def test_closed_partial_fill_is_terminal(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    intent = ledger.create_intent(
+        idempotency_key="closed-partial", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="B-1")
+    ledger.transition(intent["id"], "PARTIALLY_FILLED", event_type="partial")
+    ledger.transition(intent["id"], "CLOSED", event_type="position-flat")
+    with pytest.raises(ValueError, match="Illegal order transition"):
+        ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="invalid-reopen")
