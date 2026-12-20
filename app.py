@@ -968,7 +968,7 @@ def page_angel_live():
                 "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal",
                 "angel_stream_scenario_result", "angel_master_loaded_at", "angel_master_df",
                 "angel_stream_option_tokens", "angel_last_chain", "angel_last_chain_raw",
-                "angel_greeks", "angel_pcr", "angel_oi", "fno_legs",
+                "angel_greeks", "angel_pcr", "angel_oi",
             ]:
                 st.session_state.pop(key, None)
             st.rerun()
