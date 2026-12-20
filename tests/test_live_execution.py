@@ -857,7 +857,7 @@ def test_local_modify_block_restores_prior_known_order_state(tmp_path):
         )
     current = next(row for row in ledger.unresolved_orders() if row["id"] == intent["id"])
     assert current["state"] == "ACKNOWLEDGED"
-    assert ledger.events(intent["id"])[-1]["event_type"] == "LOCAL_MODIFY_BLOCKED"
+    assert ledger.events(intent["id"])[-1]["event_type"] == "MODIFY_NOT_APPLIED"
 
 def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
     api = FakeOrderAPI()
