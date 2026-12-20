@@ -189,6 +189,8 @@ def render_angel_stream_fno_research(load_data):
         account_fresh = -2 <= account_age <= 30
         snapshot_fresh = index_freshness == "FRESH" and stale_option_count == 0 and account_fresh
         if not snapshot_fresh:
+            # A proposal is actionable context only while every captured input remains fresh.
+            st.session_state.pop("live_candidate_proposal", None)
             st.warning(
                 f"This analysis snapshot is no longer fully fresh: index={index_freshness}, "
                 f"stale/invalid option quotes={stale_option_count}, broker account age={account_age:.1f}s. "
