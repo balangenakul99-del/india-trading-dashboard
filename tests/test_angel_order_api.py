@@ -477,3 +477,18 @@ def test_position_closing_sell_limit_is_allowed_when_entry_kill_switch_is_on():
     )
     assert result["order_id"] == "ANGEL-EXIT-KILL-1"
     assert transport.calls[0][1]["transactiontype"] == "SELL"
+
+@pytest.mark.parametrize("response", [
+    SimpleNamespace(status="not-a-number", data=b'{"status":true,"data":{"orderid":"X"}}'),
+    SimpleNamespace(status=200, data=b'{"status":true,"data":[]}'),
+    SimpleNamespace(status=200, data=b'[]'),
+])
+def test_malformed_post_response_is_uncertain_not_retryable(response):
+    transport = FakeTransport(response=response)
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=KillSwitch(),
+        live_enabled=True,
+    )
+    with pytest.raises(OrderSubmissionUncertain):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
+    assert len(transport.calls) == 1
