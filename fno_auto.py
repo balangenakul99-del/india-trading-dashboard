@@ -33,7 +33,10 @@ def _clear_angel_session():
         manager.stop()
     st.session_state.pop("angel_stream_manager", None)
     for key in ("angel_jwt", "angel_feed", "angel_client", "angel_api",
-                "angel_login_time", "angel_master_df", "auto_fno_master", "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal", "angel_stream_scenario_result", "angel_master_loaded_at"):
+                "angel_login_time", "angel_master_df", "auto_fno_master", "angel_account_snapshot",
+                "zeroip_egress_verified", "live_candidate_proposal", "angel_stream_scenario_result",
+                "angel_master_loaded_at", "local_execution_ledger_path",
+                "local_execution_reconciliation"):
         st.session_state.pop(key, None)
 
 
@@ -118,7 +121,10 @@ def _refresh_account_snapshot():
 
 def _reconcile_account_to_local_ledger():
     """Read-only broker reconciliation into a per-user Windows SQLite ledger."""
-    ledger = open_local_execution_ledger()
+    client_code = str(st.session_state.get("angel_client", "")).strip()
+    if not client_code:
+        raise RuntimeError("Angel One account identity is missing; local ledger cannot be scoped safely.")
+    ledger = open_local_execution_ledger(client_code)
     account_api, transport = _build_account_api()
     egress = transport.verify_egress_ipv6()
     if not isinstance(egress, dict) or egress.get("matches_configured") is not True:
