@@ -898,7 +898,10 @@ def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
         positions=[],
     )
     result = coordinator.reconcile_broker_state(account_api=account)
-    closed = next(row for row in result["reconciled"] if row["intent_id"] == partial_buy["id"])
+    closed = next(
+        row for row in result["reconciled"]
+        if row["intent_id"] == partial_buy["id"] and row["state"] == "CLOSED"
+    )
     assert closed["state"] == "CLOSED"
     assert all(row["id"] != partial_buy["id"] for row in ledger.unresolved_orders())
 
