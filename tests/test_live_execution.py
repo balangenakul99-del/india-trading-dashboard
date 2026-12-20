@@ -895,7 +895,9 @@ def test_reconcile_closes_partial_buy_after_position_is_flat(tmp_path):
             {"orderid": "ANGEL-BUY-PARTIAL", "fillsize": "65"},
             {"orderid": "ANGEL-SELL-CLOSE", "fillsize": "65"},
         ],
-        positions=[],
+        positions=[{
+            "exchange": "NFO", "tradingsymbol": CONTRACT["symbol"], "netqty": "0",
+        }],
     )
     result = coordinator.reconcile_broker_state(account_api=account)
     closed = next(
