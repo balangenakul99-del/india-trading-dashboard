@@ -9,7 +9,7 @@ verified.
 LIVE_ORDER_ROUTING_ENABLED = False
 
 LIVE_BLOCKERS = (
-    "Live routing remains disabled by default; the transaction-specific order confirmation UI is not implemented.",
+    "The transaction-specific order confirmation UI is not implemented.",
     "The adapter supports one-lot BUY-to-open, position-verified SELL-to-close, LIMIT modification/cancellation and broker-hosted NFO STOPLOSS_LIMIT construction. Protective-order lifecycle, OCO target management and live-account validation are not complete.",
     "The broker adapter and coordinator are not yet integrated with the AI strategy or a supervised execution worker.",
     "The user has confirmed Angel One approval for the static-IP route; runtime Zero IP egress is still checked against the configured IPv6 before each order.",
@@ -28,7 +28,11 @@ def live_trading_status() -> dict:
     blockers = list(LIVE_BLOCKERS)
     if not LIVE_ORDER_ROUTING_ENABLED:
         blockers.insert(0, "Live broker order routing is disabled in this build.")
-    return {"enabled": False, "blockers": blockers}
+    return {
+        "enabled": bool(LIVE_ORDER_ROUTING_ENABLED and not blockers),
+        "routing_configured": bool(LIVE_ORDER_ROUTING_ENABLED),
+        "blockers": blockers,
+    }
 
 
 def assert_live_trading_allowed() -> None:
