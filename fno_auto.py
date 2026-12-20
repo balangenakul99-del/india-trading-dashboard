@@ -1,5 +1,6 @@
 """Streamlit workspace for live Angel One F&O readiness and market monitoring."""
 from datetime import datetime
+import os
 import platform
 import socket
 import uuid
@@ -12,6 +13,8 @@ from backend.angel_credentials import (
     load_saved_credentials, save_credentials, totp_now,
 )
 from backend.live_trading import live_trading_status
+from backend.live_execution import LiveExecutionCoordinator
+from backend.local_execution_store import open_local_execution_ledger, local_execution_ledger_path
 from backend.angel_account_api import AngelOneAccountAPI
 from backend.account_snapshot import summarize_account_snapshot
 from backend.angel_order_api import AngelOneSession
@@ -111,6 +114,35 @@ def _refresh_account_snapshot():
     st.session_state["angel_account_snapshot"] = snapshot
     st.session_state["zeroip_egress_verified"] = True
     return snapshot
+
+
+def _reconcile_account_to_local_ledger():
+    """Read-only broker reconciliation into a per-user Windows SQLite ledger."""
+    ledger = open_local_execution_ledger()
+    account_api, transport = _build_account_api()
+    egress = transport.verify_egress_ipv6()
+    if not isinstance(egress, dict) or egress.get("matches_configured") is not True:
+        raise RuntimeError("Static IPv6 egress verification failed; reconciliation was not trusted.")
+    coordinator = LiveExecutionCoordinator(ledger=ledger, order_api=None, account_api=account_api)
+    result = coordinator.reconcile_broker_state(account_api=account_api)
+    observations = {
+        name: ledger.latest_verified_observation(name)
+        for name in ("orders", "trades", "positions", "rms")
+    }
+    if any(value is None for value in observations.values()):
+        raise RuntimeError("The local ledger is missing one or more verified broker snapshots.")
+    snapshot = {
+        "captured_at": datetime.now(IST).isoformat(),
+        "orders": observations["orders"]["payload"],
+        "trades": observations["trades"]["payload"],
+        "positions": observations["positions"]["payload"],
+        "rms": observations["rms"]["payload"],
+    }
+    st.session_state["angel_account_snapshot"] = snapshot
+    st.session_state["zeroip_egress_verified"] = True
+    st.session_state["local_execution_ledger_path"] = ledger.path
+    st.session_state["local_execution_reconciliation"] = result
+    return ledger, result
 
 
 def _connect_broker(angel_login):
@@ -316,6 +348,46 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             except Exception as exc:
                 st.session_state["zeroip_egress_verified"] = False
                 st.error(f"Account check failed safely ({type(exc).__name__}): {exc}")
+        st.divider()
+        st.markdown("**Local execution audit ledger**")
+        st.caption(
+            "This read-only reconciliation stores Angel One order, trade, position and RMS snapshots "
+            "in a SQLite database on this Windows PC. It does not place, modify or cancel orders."
+        )
+        local_store_available = platform.system() == "Windows" and bool(
+            str(os.environ.get("LOCALAPPDATA", "")).strip()
+        )
+        if local_store_available:
+            persist_consent = st.checkbox(
+                "I agree to store these broker account snapshots locally on this PC.",
+                key="local_execution_store_consent",
+            )
+            if st.button(
+                "Reconcile broker account to local ledger",
+                key="local_execution_reconcile",
+                disabled=not persist_consent,
+            ):
+                try:
+                    with st.spinner("Reading Angel One order, trade, position and RMS snapshots…"):
+                        ledger, reconciliation = _reconcile_account_to_local_ledger()
+                    st.success("Read-only reconciliation saved to the local execution ledger. No order action was sent.")
+                    st.caption(f"Local database: {ledger.path}")
+                    st.write(
+                        f"Reconciled intents: {len(reconciliation['reconciled'])} · "
+                        f"Manual review required: {len(reconciliation['manual_review'])} · "
+                        f"Unresolved local intents: {len(ledger.unresolved_orders())}"
+                    )
+                    if reconciliation["manual_review"]:
+                        st.warning("Some existing ledger entries require manual broker reconciliation.")
+                        st.dataframe(pd.DataFrame(reconciliation["manual_review"]), use_container_width=True, hide_index=True)
+                except Exception as exc:
+                    st.error(f"Local reconciliation failed safely ({type(exc).__name__}): {exc}")
+        else:
+            st.info(
+                "Local persistent execution storage is available only when this app is running "
+                "directly on Windows with LOCALAPPDATA. It is disabled on Streamlit Cloud and other hosted runtimes."
+            )
+
         account_snapshot = st.session_state.get("angel_account_snapshot")
         if account_snapshot:
             try:
@@ -512,9 +584,9 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         )
     st.caption(
         "A green readiness item is not permission to trade. The execution engine still needs "
-        "a verified account preflight, durable order reconciliation, exit handling, strategy "
-        "integration and a supervised worker. No order button is exposed while these controls "
-        "are incomplete."
+        "a transaction-specific confirmation UI, verified protective-order lifecycle, full strategy "
+        "integration, account-specific compliance checks and a supervised restart-safe worker. "
+        "The local ledger currently supports read-only broker reconciliation only; no order button is exposed."
     )
     st.info(
         "Legacy simulation controls are removed from this workspace. Historical records are retained "
