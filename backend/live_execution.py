@@ -245,6 +245,53 @@ class LiveExecutionCoordinator:
                 "filled_quantity": filled,
             })
 
+        # A partially filled BUY represents a real position even if the
+        # remainder was cancelled. Once a fresh broker snapshot proves that
+        # the original order is terminal and the matching NFO net position is
+        # zero, close that trade-lifecycle record so it cannot block future
+        # entries forever.
+        pending_by_symbol = {
+            str(row.get("tradingsymbol", row.get("symbol", ""))).strip().upper()
+            for row in snapshot_summary["pending_orders"]
+            if isinstance(row, dict)
+        }
+        for intent in self.ledger.unresolved_orders():
+            if intent["state"] != "PARTIALLY_FILLED" or intent["side"] != "BUY":
+                continue
+            order_id = str(intent.get("broker_order_id") or "").strip()
+            broker_order = orders_by_id.get(order_id)
+            if not broker_order:
+                continue
+            broker_status = str(
+                broker_order.get("orderstatus") or broker_order.get("status") or ""
+            ).strip().lower()
+            if broker_status not in {"cancelled", "canceled", "rejected"}:
+                continue
+            symbol = str(intent["instrument"]).strip().upper()
+            if symbol in pending_by_symbol:
+                continue
+            matching_positions = [
+                row for row in positions
+                if str(row.get("exchange", "")).upper() == "NFO"
+                and str(row.get("tradingsymbol", row.get("symbol", ""))).strip().upper() == symbol
+            ]
+            try:
+                net_quantity = sum(float(row.get("netqty") or 0) for row in matching_positions)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if isfinite(net_quantity) and net_quantity == 0:
+                self.ledger.transition(
+                    intent["id"], "CLOSED",
+                    event_type="POSITION_CLOSED_RECONCILED",
+                    detail={"broker_order_status": broker_status, "net_quantity": net_quantity},
+                )
+                reconciled.append({
+                    "intent_id": intent["id"],
+                    "order_id": order_id,
+                    "state": "CLOSED",
+                    "filled_quantity": int(float(broker_order.get("filledshares") or 0)),
+                })
+
         return {
             "reconciled": reconciled,
             "manual_review": manual_review,
