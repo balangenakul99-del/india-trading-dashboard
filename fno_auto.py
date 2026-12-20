@@ -14,7 +14,7 @@ from backend.angel_credentials import (
 )
 from backend.live_trading import live_trading_status
 from backend.live_execution import LiveExecutionCoordinator
-from backend.local_execution_store import open_local_execution_ledger, local_execution_ledger_path
+from backend.local_execution_store import open_local_execution_ledger
 from backend.angel_account_api import AngelOneAccountAPI
 from backend.account_snapshot import summarize_account_snapshot
 from backend.angel_order_api import AngelOneSession
