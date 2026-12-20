@@ -359,7 +359,7 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
         )
         if local_store_available:
             persist_consent = st.checkbox(
-                "I agree to store these broker account snapshots locally on this PC.",
+                "I agree to store these broker snapshots in a non-application-encrypted SQLite file on this PC.",
                 key="local_execution_store_consent",
             )
             if st.button(
