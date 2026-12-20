@@ -942,7 +942,13 @@ def test_partial_fill_can_receive_protective_stoploss(tmp_path):
 def test_stale_reconciliation_cannot_erase_previously_verified_partial_fill(tmp_path):
     api = FakeOrderAPI()
     coordinator, ledger = make_coordinator(tmp_path, api)
-    intent = create_acknowledged_intent(ledger)
+    intent = ledger.create_intent(
+        idempotency_key="partial-fill-stale-snapshot", mode="LIVE",
+        instrument=CONTRACT["symbol"], side="BUY", quantity=130,
+        order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="ANGEL-1")
     first = FakeAccountAPI(
         orders=[{
             "orderid": "ANGEL-1", "exchange": "NFO",
