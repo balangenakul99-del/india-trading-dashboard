@@ -226,7 +226,11 @@ class LiveExecutionCoordinator:
             if target != current:
                 # Never regress a partial fill to a plain acknowledgement because
                 # a broker snapshot may be slightly stale.
-                if current == "PARTIALLY_FILLED" and target == "ACKNOWLEDGED":
+                if current == "PARTIALLY_FILLED" and target in {
+                    "ACKNOWLEDGED", "CANCELLED", "REJECTED"
+                }:
+                    # A later snapshot that omits earlier fills must not erase
+                    # a previously verified position-bearing partial fill.
                     target = current
                 self.ledger.transition(
                     intent["id"], target,
