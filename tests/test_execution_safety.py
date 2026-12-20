@@ -183,6 +183,7 @@ def test_created_intent_reserves_single_order_slot_atomically(tmp_path):
 
 def test_only_matching_partial_buy_can_admit_one_risk_reducing_sell(tmp_path):
     ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
     partial = ledger.create_intent(
         idempotency_key="partial-buy", mode="LIVE", instrument="NIFTY26DEC24000CE",
         side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
