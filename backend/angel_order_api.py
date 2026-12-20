@@ -272,19 +272,29 @@ class AngelOneOrderAPI:
                 "Angel One order action outcome is unknown. Reconcile the broker order book before retrying."
             ) from exc
         try:
+            status_code = int(response.status)
             body = json.loads(response.data.decode("utf-8"))
-        except (AttributeError, UnicodeDecodeError, ValueError) as exc:
+        except (AttributeError, TypeError, ValueError, UnicodeDecodeError) as exc:
             raise OrderSubmissionUncertain(
-                "Angel One response could not be parsed. Reconcile the order book before retrying."
+                "Angel One response status/body was malformed after submission. "
+                "Reconcile the broker order book before retrying."
             ) from exc
-        if int(getattr(response, "status", 0)) != 200:
+        if status_code != 200:
             raise OrderSubmissionUncertain(
-                f"Angel One returned HTTP {getattr(response, 'status', 'unknown')}; reconcile the order book."
+                f"Angel One returned HTTP {status_code}; reconcile the broker order book."
             )
-        if not isinstance(body, dict) or body.get("status") is not True:
-            message = body.get("message", "No broker detail returned.") if isinstance(body, dict) else "Unexpected broker response."
+        if not isinstance(body, dict):
+            raise OrderSubmissionUncertain(
+                "Angel One returned an unexpected response shape. Reconcile before retrying."
+            )
+        if body.get("status") is not True:
+            message = body.get("message", "No broker detail returned.")
             raise OrderRejected(f"Angel One rejected the order action: {str(message)[:240]}")
-        data = body.get("data") or {}
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise OrderSubmissionUncertain(
+                "Angel One acknowledgement data was malformed. Reconcile before retrying."
+            )
         order_id = str(data.get("orderid", "")).strip()
         if not order_id:
             raise OrderSubmissionUncertain(
