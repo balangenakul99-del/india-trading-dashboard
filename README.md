@@ -97,7 +97,7 @@ When the Streamlit app is running directly on Windows, the F&O workspace can
 optionally reconcile Angel One order book, trade book, positions and RMS data
 into `%LOCALAPPDATA%\\IndiaTradingDesk\\accounts\\<account-hash>\\execution.sqlite3`. The UI requires
 explicit consent before saving these snapshots. The storage helper refuses
-Linux/hosted runtimes and does not use ephemeral Streamlit Cloud storage.
+Linux/hosted runtimes and does not use ephemeral Streamlit Cloud storage. Each Angel One client account gets a separate database under a one-way hashed account scope; the raw client code is not used in the folder name.
 
 The SQLite file contains financial account observations and is not application-
 encrypted. Keep it inside the Windows user profile, protect the Windows account,
