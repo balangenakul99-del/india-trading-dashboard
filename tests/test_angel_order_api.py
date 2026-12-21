@@ -130,6 +130,38 @@ def test_kill_switch_and_missing_confirmation_block_submission():
     assert transport.calls == []
 
 
+def test_buy_is_blocked_if_kill_switch_activates_during_egress_check():
+    transport = FakeTransport()
+    switch = KillSwitch(False)
+    def activate_switch():
+        switch.active = True
+        return {
+            "observed_ipv6": session().client_public_ip,
+            "matches_configured": True,
+        }
+    transport.verify_egress_ipv6 = activate_switch
+    api = AngelOneOrderAPI(
+        session=session(), transport=transport, kill_switch=switch,
+        live_enabled=True,
+    )
+    with pytest.raises(LiveOrderBlocked, match="became active"):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
+    assert transport.calls == []
+
+
+def test_http_non_200_explicit_rejection_is_terminal():
+    response = SimpleNamespace(
+        status=400,
+        data=json.dumps({"status": False, "message": "Insufficient funds"}).encode(),
+    )
+    api = AngelOneOrderAPI(
+        session=session(), transport=FakeTransport(response=response),
+        kill_switch=KillSwitch(), live_enabled=True,
+    )
+    with pytest.raises(OrderRejected, match="Insufficient funds"):
+        api.place_limit_order(**valid_payload(), user_confirmed=True)
+
+
 def test_successful_response_returns_broker_order_id():
     response = SimpleNamespace(
         status=200,
