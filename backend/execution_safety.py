@@ -112,6 +112,25 @@ class ExecutionLedger:
             ).fetchone()
             return not row or row["value"] != "OFF"
 
+    @contextmanager
+    def buy_submission_guard(self):
+        """Serialize the final BUY gate and broker POST against kill-switch updates.
+
+        The SQLite write lock is intentionally held through the network call.
+        A concurrent kill-switch activation waits, so it cannot report itself
+        active while a later BUY POST is still being admitted.
+        """
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT value FROM execution_control WHERE key='kill_switch'"
+            ).fetchone()
+            allowed = bool(row and row["value"] == "OFF")
+            try:
+                yield allowed
+            finally:
+                con.rollback()
+
     def set_kill_switch(self, active: bool, *, reason: str):
         if not isinstance(active, bool) or not str(reason).strip():
             raise ValueError("A boolean state and non-empty reason are required.")
