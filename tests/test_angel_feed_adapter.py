@@ -98,6 +98,17 @@ def test_verified_contract_requires_exact_unique_unexpired_master_row():
 
 
 
+def test_verified_contract_uses_ist_date_for_utc_timestamp():
+    # 20:00 UTC on 31 Dec is already 01:30 IST on 1 Jan.
+    utc_now = pd.Timestamp("2026-12-31T20:00:00Z")
+    expired = _master().assign(expiry="31DEC2026")
+    with pytest.raises(ValueError, match="expiry"):
+        verified_contract_from_master(
+            expired, "NIFTY26DEC25000CE",
+            now=utc_now, master_loaded_at=utc_now,
+        )
+
+
 def test_verified_contract_rejects_stale_master_timestamp():
     stale_master_time = NOW - pd.Timedelta(hours=25)
     with pytest.raises(ValueError, match="master is stale"):
