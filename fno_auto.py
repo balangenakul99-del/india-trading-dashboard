@@ -141,9 +141,9 @@ def _reconcile_account_to_local_ledger():
         datetime.fromisoformat(str(observation["source_timestamp"]))
         for observation in observations.values()
     ]
-    captured_at = min(observation_times)
-    if captured_at.tzinfo is None:
+    if any(value.tzinfo is None or value.utcoffset() is None for value in observation_times):
         raise RuntimeError("A broker observation timestamp is not timezone-aware.")
+    captured_at = min(value.astimezone(IST) for value in observation_times)
     if (datetime.now(IST) - captured_at.astimezone(IST)).total_seconds() > 30:
         raise RuntimeError("Broker observations are stale; refresh the account before using this snapshot.")
     snapshot = {
