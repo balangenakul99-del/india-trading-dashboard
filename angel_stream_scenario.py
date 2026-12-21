@@ -191,7 +191,12 @@ def render_angel_stream_fno_research(load_data):
         account_stamp = datetime.fromisoformat(saved["account_snapshot_at"])
         account_age = (current_time - account_stamp.astimezone(IST)).total_seconds()
         account_fresh = -2 <= account_age <= 30
-        snapshot_fresh = index_freshness == "FRESH" and stale_option_count == 0 and account_fresh
+        snapshot_fresh = (
+            index_freshness == "FRESH"
+            and len(saved_option_rows) > 0
+            and stale_option_count == 0
+            and account_fresh
+        )
         if not snapshot_fresh:
             # A proposal is actionable context only while every captured input remains fresh.
             st.session_state.pop("live_candidate_proposal", None)
