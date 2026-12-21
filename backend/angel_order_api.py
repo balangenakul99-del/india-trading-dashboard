@@ -1,9 +1,9 @@
-"""Guarded Angel One NFO LIMIT-order adapter.
+"""Guarded Angel One NFO order adapter.
 
-This is an execution boundary, not a strategy. New entries and modifications
-require live routing enabled, the persistent kill switch OFF and explicit
-confirmation. Explicit cancellation remains available with the kill switch ON
-as a risk-reducing action. It never retries.
+New BUY entries and modifications require live routing enabled, the persistent
+kill switch OFF and explicit confirmation. Position-closing SELLs, protective
+SELL stops and explicit cancellation remain available with the entry kill
+switch ON as risk-reducing actions. It never retries.
 """
 from __future__ import annotations
 
@@ -263,6 +263,8 @@ class AngelOneOrderAPI:
             raise LiveOrderBlocked(
                 "Observed Zero IP egress does not match the Angel One public-IP header; no order action was sent."
             )
+        if str(payload.get("transactiontype", "")).upper() == "BUY" and self.kill_switch.kill_switch_active():
+            raise LiveOrderBlocked("Persistent emergency kill switch became active before broker submission; no order was sent.")
         try:
             response = self.transport.post_order(path, dict(payload), headers)
         except Exception as exc:
@@ -277,6 +279,9 @@ class AngelOneOrderAPI:
                 "Angel One response status/body was malformed after submission. "
                 "Reconcile the broker order book before retrying."
             ) from exc
+        if isinstance(body, dict) and body.get("status") is False:
+            message = body.get("message", "No broker detail returned.")
+            raise OrderRejected(f"Angel One rejected the order action: {str(message)[:240]}")
         if status_code != 200:
             raise OrderSubmissionUncertain(
                 f"Angel One returned HTTP {status_code}; reconcile the broker order book."
