@@ -263,10 +263,22 @@ class AngelOneOrderAPI:
             raise LiveOrderBlocked(
                 "Observed Zero IP egress does not match the Angel One public-IP header; no order action was sent."
             )
-        if str(payload.get("transactiontype", "")).upper() == "BUY" and self.kill_switch.kill_switch_active():
-            raise LiveOrderBlocked("Persistent emergency kill switch became active before broker submission; no order was sent.")
+        is_buy = str(payload.get("transactiontype", "")).upper() == "BUY"
         try:
-            response = self.transport.post_order(path, dict(payload), headers)
+            if is_buy:
+                # Hold the ledger's SQLite write lock from the final kill-switch
+                # read through the broker POST. Activating the switch therefore
+                # linearizes either before this POST (and blocks it) or after it.
+                with self.kill_switch.buy_submission_guard() as allowed:
+                    if not allowed:
+                        raise LiveOrderBlocked(
+                            "Persistent emergency kill switch became active before broker submission; no order was sent."
+                        )
+                    response = self.transport.post_order(path, dict(payload), headers)
+            else:
+                response = self.transport.post_order(path, dict(payload), headers)
+        except LiveOrderBlocked:
+            raise
         except Exception as exc:
             raise OrderSubmissionUncertain(
                 "Angel One order action outcome is unknown. Reconcile the broker order book before retrying."
