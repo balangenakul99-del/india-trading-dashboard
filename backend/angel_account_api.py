@@ -43,8 +43,11 @@ class AngelOneAccountAPI:
             message = body.get("message", "Invalid broker response.") if isinstance(body, dict) else "Invalid broker response."
             raise AccountSnapshotError(str(message)[:240])
         data = body.get("data")
-        if path in {ORDER_BOOK_PATH, TRADE_BOOK_PATH, POSITION_PATH} and not isinstance(data, list):
-            raise AccountSnapshotError("Angel One returned an unexpected account-list shape.")
+        if path in {ORDER_BOOK_PATH, TRADE_BOOK_PATH, POSITION_PATH}:
+            if data is None:
+                data = []
+            if not isinstance(data, list):
+                raise AccountSnapshotError("Angel One returned an unexpected account-list shape.")
         if path == RMS_PATH and not isinstance(data, dict):
             raise AccountSnapshotError("Angel One returned an unexpected RMS response shape.")
         return data
