@@ -1318,11 +1318,3 @@ def page_ai_scenario_lab():
                       research_market_read, angel_instrument_master, angel_full_quotes)
 
 
-
-page_auto_fno(
-    load_data,
-    angel_instrument_master,
-    angel_full_quotes,
-    angel_login,
-    AngelOneStreamManager,
-)
