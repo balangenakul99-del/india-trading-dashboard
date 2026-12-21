@@ -1,10 +1,12 @@
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta
 from contextlib import contextmanager
+from threading import Event, Thread
 import json
 
 import pytest
 
+from backend.execution_safety import ExecutionLedger
 from backend.angel_order_api import (
     AngelOneOrderAPI,
     AngelOneSession,
@@ -551,3 +553,57 @@ def test_environment_variable_cannot_unlock_live_order_routing(monkeypatch):
     with pytest.raises(LiveOrderBlocked, match="disabled"):
         api.place_limit_order(**valid_payload(), user_confirmed=True)
     assert transport.calls == []
+
+
+
+def test_kill_switch_activation_serializes_after_in_flight_buy_post(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    post_started = Event()
+    release_post = Event()
+    switch_finished = Event()
+    response = SimpleNamespace(
+        status=200,
+        data=json.dumps({
+            "status": True, "message": "SUCCESS",
+            "data": {"orderid": "ANGEL-LOCK-1"},
+        }).encode(),
+    )
+
+    class BlockingTransport(FakeTransport):
+        def post_order(self, path, payload, headers):
+            self.calls.append((path, payload, headers))
+            post_started.set()
+            assert release_post.wait(timeout=5)
+            return response
+
+    api = AngelOneOrderAPI(
+        session=session(), transport=BlockingTransport(),
+        kill_switch=ledger, live_enabled=True,
+    )
+    buy_result = []
+    buy_thread = Thread(
+        target=lambda: buy_result.append(
+            api.place_limit_order(**valid_payload(), user_confirmed=True)
+        )
+    )
+    buy_thread.start()
+    assert post_started.wait(timeout=5)
+
+    def activate_kill_switch():
+        ledger.set_kill_switch(True, reason="emergency stop test")
+        switch_finished.set()
+
+    switch_thread = Thread(target=activate_kill_switch)
+    switch_thread.start()
+    # The kill switch cannot become active halfway through the guarded POST.
+    assert not switch_finished.wait(timeout=0.1)
+    release_post.set()
+    buy_thread.join(timeout=5)
+    switch_thread.join(timeout=5)
+
+    assert not buy_thread.is_alive()
+    assert not switch_thread.is_alive()
+    assert buy_result[0]["order_id"] == "ANGEL-LOCK-1"
+    assert switch_finished.is_set()
+    assert ledger.kill_switch_active() is True
