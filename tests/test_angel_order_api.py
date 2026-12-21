@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta
+from contextlib import contextmanager
 import json
 
 import pytest
@@ -30,6 +31,10 @@ class KillSwitch:
 
     def kill_switch_active(self):
         return self.active
+
+    @contextmanager
+    def buy_submission_guard(self):
+        yield not self.active
 
 
 class FakeTransport:
