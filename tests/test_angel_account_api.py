@@ -62,7 +62,7 @@ def test_rejects_untrusted_or_malformed_snapshots(body):
         api.get_order_book()
 
 
-@pytest.mark.parametrize("path", [ORDER_BOOK_PATH, TRADE_BOOK_PATH])
+@pytest.mark.parametrize("path", [ORDER_BOOK_PATH, TRADE_BOOK_PATH, POSITION_PATH])
 def test_null_list_data_fails_closed_instead_of_claiming_no_rows(path):
     api = AngelOneAccountAPI(
         session=FakeSession(),
@@ -71,8 +71,10 @@ def test_null_list_data_fails_closed_instead_of_claiming_no_rows(path):
     with pytest.raises(AccountSnapshotError, match="unexpected account-list shape"):
         if path == ORDER_BOOK_PATH:
             api.get_order_book()
-        else:
+        elif path == TRADE_BOOK_PATH:
             api.get_trade_book()
+        else:
+            api.get_positions()
 
 
 def test_http_error_does_not_become_empty_snapshot():
