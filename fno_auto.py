@@ -137,8 +137,17 @@ def _reconcile_account_to_local_ledger():
     }
     if any(value is None for value in observations.values()):
         raise RuntimeError("The local ledger is missing one or more verified broker snapshots.")
+    observation_times = [
+        datetime.fromisoformat(str(observation["source_timestamp"]))
+        for observation in observations.values()
+    ]
+    captured_at = min(observation_times)
+    if captured_at.tzinfo is None:
+        raise RuntimeError("A broker observation timestamp is not timezone-aware.")
+    if (datetime.now(IST) - captured_at.astimezone(IST)).total_seconds() > 30:
+        raise RuntimeError("Broker observations are stale; refresh the account before using this snapshot.")
     snapshot = {
-        "captured_at": datetime.now(IST).isoformat(),
+        "captured_at": captured_at.astimezone(IST).isoformat(),
         "orders": observations["orders"]["payload"],
         "trades": observations["trades"]["payload"],
         "positions": observations["positions"]["payload"],
