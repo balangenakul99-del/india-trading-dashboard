@@ -134,7 +134,9 @@ def verified_contract_from_master(master, symbol, *, now=None, master_loaded_at=
     expiry_text = str(row["expiry"]).strip().upper()
     expiry = pd.to_datetime(expiry_text, format="%d%b%Y", errors="coerce")
     current = pd.Timestamp(now or pd.Timestamp.now(tz="Asia/Kolkata"))
-    current_date = current.date()
+    if current.tzinfo is None:
+        raise ValueError("Angel One instrument-master timestamp must be timezone-aware.")
+    current_date = current.tz_convert("Asia/Kolkata").date()
     if master_loaded_at is None:
         raise ValueError("Angel One instrument-master load time is missing.")
     loaded = pd.Timestamp(master_loaded_at)
