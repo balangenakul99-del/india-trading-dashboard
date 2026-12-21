@@ -1,4 +1,6 @@
 from datetime import date, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -82,6 +84,36 @@ def test_confirmed_order_is_persisted_before_acknowledgement(tmp_path):
     assert [event["to_state"] for event in ledger.events(row["id"])] == [
         "CREATED", "SUBMITTING", "ACKNOWLEDGED"
     ]
+
+
+def test_concurrent_buy_calls_cannot_both_reserve_or_submit(tmp_path):
+    barrier = Barrier(2)
+
+    class ConcurrentAccount(FakeAccountAPI):
+        def get_order_book(self):
+            barrier.wait(timeout=5)
+            return super().get_order_book()
+
+    api = FakeOrderAPI()
+    account = ConcurrentAccount(orders=[], trades=[], rms={"availablecash": "5000"})
+    coordinator, ledger = make_coordinator(tmp_path, api, account_api=account)
+
+    def submit(key):
+        try:
+            coordinator.submit_confirmed_limit_buy(
+                idempotency_key=key, contract=dict(CONTRACT),
+                price=10.00, budget=1500, user_confirmed=True,
+            )
+            return "submitted"
+        except RuntimeError as exc:
+            return str(exc)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(submit, ("concurrent-buy-a", "concurrent-buy-b")))
+
+    assert outcomes.count("submitted") == 1
+    assert api.calls == 1
+    assert len(ledger.unresolved_orders()) == 1
 
 
 def test_confirmation_is_required_before_intent_or_transport(tmp_path):
