@@ -1,43 +1,63 @@
-# Local execution-worker guard (Stage 1)
+# Local execution-worker guard (Stage 2 integration)
 
 ## Scope
 
-The Stage 1 worker guard provides local process exclusivity and a fail-closed
-startup/recovery boundary. It is deliberately **not** an unattended trading
-runner and contains no broker order submission path.
+The local worker guard now has a narrow integration factory for the Angel One
+coordinator's read-only account reconciliation. It remains an idle supervisor,
+not an unattended trading runner. It cannot submit, modify, or cancel orders.
 
 ## Safety behavior
 
 - Uses an OS file lock beside the Windows-local, account-scoped SQLite ledger.
   The operating system releases the lock when the process exits or crashes.
-- Requires a read-only broker reconciliation callback before reporting
-  `READY_IDLE`.
-- Blocks startup when reconciliation returns manual-review items, throws, or
-  leaves unresolved ledger intents.
+- `create_angel_one_execution_worker(ledger=..., coordinator=...)` wires only
+  `coordinator.reconcile_broker_state(account_api=coordinator.account_api)`.
+  It requires a configured read-only account API and reconciliation method.
+- Requires a timezone-aware broker snapshot timestamp no more than 30 seconds
+  old (configurable), no more than two seconds in the future, zero open NFO
+  positions, zero pending NFO orders, no manual-review items, and no unresolved
+  local ledger intents before reporting `READY_IDLE`.
+- Position/order counts must be non-negative integers; booleans and numeric
+  strings are rejected rather than coerced.
+- Blocks startup on stale, malformed, incomplete, or failed reconciliation.
 - Reads the persistent SQLite kill switch on startup and every explicit
   `refresh()`; it never turns the switch off.
 - Reports `can_submit_orders: false` in every state. No strategy callback or
   order adapter is accepted by this class.
+- `refresh()` while stopped does not acquire the worker lock or imply readiness.
 - A paused worker may retain its lock so another process cannot start and
   compete for the same account. Call `stop()` to release it cleanly.
 
-## Integration contract
+## Local usage
 
-Construct `ExecutionWorkerSupervisor` with the account's
-`ExecutionLedger` and a callback that invokes
-`LiveExecutionCoordinator.reconcile_broker_state(account_api=...)`.
-The callback must only read broker state. Do not pass an order-submission
-function. Call `start()` before any future worker loop and call `refresh()`
-before each future decision cycle. A future strategy/runner must independently
-check that state is `READY_IDLE`; it must not infer readiness from lock
-ownership alone.
+The factory creates a supervisor but does not start it:
 
-## Not yet delivered
+```python
+from backend.execution_runtime import create_angel_one_execution_worker
 
-- No continuously running strategy loop or Windows service/task registration.
-- No automatic order placement, modification, cancellation, or retry.
-- No OCO/target management or protective-stop lifecycle.
-- No broker end-to-end live-account validation.
+worker = create_angel_one_execution_worker(
+    ledger=execution_ledger,
+    coordinator=live_execution_coordinator,
+)
+status = worker.start()  # performs read-only reconciliation first
+# Call worker.refresh() only from an explicitly supervised lifecycle.
+# Always call worker.stop() when shutting down normally.
+```
+
+The application must construct `execution_ledger` and
+`live_execution_coordinator` from its existing authenticated session; do not
+place API keys, JWTs, TOTP seeds, or other credentials in this module.
+
+## Recovery and limitations
+
+- A process crash releases the OS lock. On restart, the next explicit
+  `start()` runs broker reconciliation again before any idle-ready state.
+- A lost or ambiguous broker submission remains a manual reconciliation issue;
+  the factory does not retry or infer broker order IDs.
+- The factory is not yet wired to a Streamlit-managed background process or a
+  Windows service/task. Streamlit reruns are not a safe worker lifecycle.
+- No continuous strategy loop, automated order submission, OCO/target
+  management, or broker end-to-end live-account validation is delivered.
 - The SQLite ledger is not application-encrypted. Keep it on the local PC,
   exclude it from cloud sync, and protect the Windows account/device.
 
