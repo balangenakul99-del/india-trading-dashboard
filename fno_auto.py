@@ -514,13 +514,24 @@ def page_auto_fno(load_data, master_loader, quote_fetcher, angel_login,
             and int(tick.get("exchange_type", 0)) == 2)
     ]
     if relevant:
-        tick_cols = st.columns(len(relevant))
-        for col, tick in zip(tick_cols, relevant):
+        labels = {
+            (1, INDEX_TOKENS[underlying]): underlying,
+            (2, token): selected_symbol,
+        }
+        rows = []
+        for tick in relevant:
             freshness, age = classify_tick_freshness(tick)
-            col.metric(str(tick.get("instrument_token")), f"₹{float(tick.get('ltp', 0)):,.2f}")
-            col.caption(f"{freshness} · {age:.1f}s" if age is not None else freshness)
+            key = (int(tick.get("exchange_type", 0)), str(tick.get("instrument_token", "")))
+            rows.append({
+                "Instrument": labels.get(key, str(tick.get("instrument_token", ""))),
+                "LTP (₹)": float(tick.get("ltp", 0)),
+                "Freshness": freshness,
+                "Age": f"{age:.1f}s" if age is not None else "Invalid timestamp",
+                "Exchange time (IST)": tick.get("exchange_timestamp", "—"),
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
     else:
-        st.info("Waiting for exchange-timestamped index and option ticks.")
+        st.info("Waiting for exchange-timestamped index and selected-option ticks.")
 
     # Display-only exchange-time candles. They are not passed into a live strategy
     # until session/calendar and full signal validation exist.
