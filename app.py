@@ -893,30 +893,31 @@ def render_angel_stream_status():
         st.warning(f"Angel One stream: {status} · {snapshot['status_detail']}")
     else:
         st.info(f"Angel One stream: {status} · {snapshot['status_detail']}")
-    ticks = snapshot["ticks"]
+    # Keep this status panel focused on the two index instruments. Option ticks
+    # are shown in the option-chain table and must not flood this compact panel.
+    labels = {"99926000": "NIFTY 50", "99926009": "BANK NIFTY"}
+    ticks = [
+        tick for tick in snapshot["ticks"]
+        if int(tick.get("exchange_type", 0)) == 1
+        and str(tick.get("instrument_token", "")) in labels
+    ]
     if not ticks:
-        st.caption("Waiting for the first exchange tick. A successful socket connection alone is not a live quote.")
+        st.caption("Waiting for the first NIFTY / BANK NIFTY exchange tick. A connected socket alone is not a live quote.")
         return
     now = datetime.now(IST)
-    labels = {"99926000": "NIFTY 50", "99926009": "BANK NIFTY"}
-    columns = st.columns(max(1, len(ticks)))
-    for col, tick in zip(columns, ticks):
+    rows = []
+    for tick in ticks:
         freshness, age = classify_tick_freshness(tick, now=now)
-        label = labels.get(str(tick["instrument_token"]), str(tick["instrument_token"]))
-        with col:
-            col.metric(label, f"₹{float(tick['ltp']):,.2f}")
-            age_text = f"{age:.1f}s old" if age is not None else "timestamp invalid"
-            if freshness == "FRESH":
-                col.caption(f"FRESH · exchange tick {age_text}")
-            elif freshness == "STALE":
-                col.warning(f"STALE · rejected · {age_text}")
-            elif freshness == "FUTURE":
-                col.warning(f"FUTURE timestamp · rejected · {age_text}")
-            else:
-                col.error("Invalid exchange timestamp · rejected")
-            col.caption(f"Exchange time: {tick.get('exchange_timestamp', '—')}")
-    if not any(classify_tick_freshness(tick, now=now)[0] == "FRESH" for tick in ticks):
-        st.error("No fresh exchange-timestamped prices are available. The trading engine must not use these ticks.")
+        rows.append({
+            "Index": labels[str(tick["instrument_token"])],
+            "LTP (₹)": float(tick["ltp"]),
+            "Freshness": freshness,
+            "Age": f"{age:.1f}s" if age is not None else "Invalid timestamp",
+            "Exchange time (IST)": tick.get("exchange_timestamp", "—"),
+        })
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    if not any(row["Freshness"] == "FRESH" for row in rows):
+        st.error("No fresh exchange-timestamped index prices are available. The trading engine must not use these ticks.")
 
 def render_angel_stream_controls(api_key, client_code, jwt, feed_token):
     st.markdown("#### Angel One live WebSocket · primary index feed")
@@ -1112,24 +1113,37 @@ def page_angel_live():
                     if "angel_last_chain" in st.session_state:
                         display = st.session_state["angel_last_chain"]
                         st.dataframe(display.sort_values(["Strike","Type"]), use_container_width=True, hide_index=True)
-                        ce_oi = pd.to_numeric(display.loc[display["Type"]=="CE","OI"], errors="coerce").fillna(0).sum()
-                        pe_oi = pd.to_numeric(display.loc[display["Type"]=="PE","OI"], errors="coerce").fillna(0).sum()
-                        pcr = pe_oi / ce_oi if ce_oi else float("nan")
-                        m1,m2,m3 = st.columns(3)
-                        m1.metric("Displayed Call OI", f"{ce_oi:,.0f}")
-                        m2.metric("Displayed Put OI", f"{pe_oi:,.0f}")
-                        m3.metric("Displayed-range PCR", f"{pcr:.3f}" if math.isfinite(pcr) else "—")
-                        st.download_button("Download live snapshot CSV", display.to_csv(index=False), "angelone_option_chain_snapshot.csv", "text/csv")
                         ce_rows = display[display["Type"] == "CE"].copy()
                         pe_rows = display[display["Type"] == "PE"].copy()
-                        if not ce_rows.empty and not pe_rows.empty:
-                            call_wall = ce_rows.loc[pd.to_numeric(ce_rows["OI"], errors="coerce").fillna(0).idxmax()]
-                            put_wall = pe_rows.loc[pd.to_numeric(pe_rows["OI"], errors="coerce").fillna(0).idxmax()]
+                        ce_values = pd.to_numeric(ce_rows["OI"], errors="coerce").dropna()
+                        pe_values = pd.to_numeric(pe_rows["OI"], errors="coerce").dropna()
+                        ce_oi = float(ce_values.sum()) if not ce_values.empty else float("nan")
+                        pe_oi = float(pe_values.sum()) if not pe_values.empty else float("nan")
+                        pcr = pe_oi / ce_oi if math.isfinite(ce_oi) and ce_oi > 0 and math.isfinite(pe_oi) else float("nan")
+                        strike_values = pd.to_numeric(display["Strike"], errors="coerce").dropna()
+                        strike_scope = (
+                            f"{strike_values.min():,.2f}–{strike_values.max():,.2f}"
+                            if not strike_values.empty else "unavailable"
+                        )
+                        m1,m2,m3 = st.columns(3)
+                        m1.metric("Selected-range Call OI", f"{ce_oi:,.0f}" if math.isfinite(ce_oi) else "Unavailable")
+                        m2.metric("Selected-range Put OI", f"{pe_oi:,.0f}" if math.isfinite(pe_oi) else "Unavailable")
+                        m3.metric("Selected-range PCR · not market-wide", f"{pcr:.3f}" if math.isfinite(pcr) else "Unavailable")
+                        st.caption(
+                            f"Scope: {underlying} · expiry {expiry} · strikes {strike_scope} · "
+                            f"{len(ce_values)} CE and {len(pe_values)} PE contracts with valid OI. "
+                            "Missing OI is excluded, not treated as zero. This is a selected-strike REST snapshot, not NSE-wide PCR."
+                        )
+                        st.download_button("Download live snapshot CSV", display.to_csv(index=False), "angelone_option_chain_snapshot.csv", "text/csv")
+                        if not ce_values.empty and not pe_values.empty:
+                            call_idx = ce_values.idxmax()
+                            put_idx = pe_values.idxmax()
+                            call_wall = ce_rows.loc[call_idx]
+                            put_wall = pe_rows.loc[put_idx]
                             sr1, sr2 = st.columns(2)
-                            sr1.metric("Highest displayed Call OI strike", f"{float(call_wall['Strike']):,.2f}")
-                            sr2.metric("Highest displayed Put OI strike", f"{float(put_wall['Strike']):,.2f}")
-                            st.caption("These are OI concentration reference points within the displayed strikes only, not guaranteed resistance/support levels.")
-                        st.caption("Snapshot assembled from the daily instrument master plus Angel One FULL quote requests. PCR above covers only the selected strikes; this is a REST snapshot, not a continuous WebSocket stream.")
+                            sr1.metric("Highest selected Call OI strike", f"{float(call_wall['Strike']):,.2f}")
+                            sr2.metric("Highest selected Put OI strike", f"{float(put_wall['Strike']):,.2f}")
+                            st.caption("OI concentration reference points inside this selected expiry/strike range only; they are not guaranteed support or resistance.")
                     st.markdown("##### Angel One IV and Greeks")
                     greek_expiry = expiry.strftime("%d%b%Y").upper()
                     if st.button("Fetch broker IV & Greeks", key="angel_fetch_greeks"):
