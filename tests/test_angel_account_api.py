@@ -7,6 +7,7 @@ from backend.angel_account_api import (
     AccountSnapshotError,
     AngelOneAccountAPI,
     ORDER_BOOK_PATH,
+    POSITION_PATH,
     RMS_PATH,
     TRADE_BOOK_PATH,
 )
