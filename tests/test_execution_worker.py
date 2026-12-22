@@ -208,3 +208,64 @@ def test_angel_one_runtime_factory_requires_read_only_account_api(tmp_path):
         create_angel_one_execution_worker(
             ledger=ledger, coordinator=MissingAccountAPI()
         )
+
+
+
+def test_refresh_reconciles_broker_state_again_before_remaining_ready(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
+    ledger.set_kill_switch(False, reason="isolated test")
+    calls = []
+
+    def reconcile():
+        calls.append("snapshot")
+        return clean_recovery()
+
+    worker = ExecutionWorkerSupervisor(ledger=ledger, reconcile=reconcile)
+    assert worker.start()["state"] == WorkerState.READY_IDLE.value
+    refreshed = worker.refresh()
+    assert calls == ["snapshot", "snapshot"]
+    assert refreshed["state"] == WorkerState.READY_IDLE.value
+    assert refreshed["lock_held"] is True
+    worker.stop()
+
+
+def test_refresh_blocks_and_releases_lock_when_broker_snapshot_becomes_stale(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
+    ledger.set_kill_switch(False, reason="isolated test")
+    calls = []
+
+    def reconcile():
+        calls.append("snapshot")
+        if len(calls) == 1:
+            return clean_recovery()
+        return {
+            **clean_recovery(),
+            "snapshot_timestamp": (
+                datetime.now(timezone.utc) - timedelta(seconds=31)
+            ).isoformat(),
+        }
+
+    worker = ExecutionWorkerSupervisor(ledger=ledger, reconcile=reconcile)
+    assert worker.start()["state"] == WorkerState.READY_IDLE.value
+    blocked = worker.refresh()
+    assert blocked["state"] == WorkerState.BLOCKED_RECONCILIATION.value
+    assert blocked["lock_held"] is False
+    assert blocked["can_submit_orders"] is False
+
+
+def test_refresh_blocks_when_manual_review_appears(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
+    ledger.set_kill_switch(False, reason="isolated test")
+    calls = []
+
+    def reconcile():
+        calls.append("snapshot")
+        if len(calls) == 1:
+            return clean_recovery()
+        return {**clean_recovery(), "manual_review": [{"reason": "unknown broker order"}]}
+
+    worker = ExecutionWorkerSupervisor(ledger=ledger, reconcile=reconcile)
+    assert worker.start()["state"] == WorkerState.READY_IDLE.value
+    blocked = worker.refresh()
+    assert blocked["state"] == WorkerState.BLOCKED_RECONCILIATION.value
+    assert blocked["lock_held"] is False
