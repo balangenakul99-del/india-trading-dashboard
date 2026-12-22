@@ -116,12 +116,23 @@ class ExecutionWorkerSupervisor:
         if not self.lock.acquire():
             self.state = WorkerState.LOCK_UNAVAILABLE
             return self.status()
-        if self.ledger.kill_switch_active():
-            self.state = WorkerState.PAUSED_KILL_SWITCH
-        elif self.ledger.unresolved_orders():
+        self.state = WorkerState.RECOVERING
+        try:
+            result = self.reconcile()
+            self.last_recovery = result if isinstance(result, dict) else {"error": "InvalidReconciliation"}
+            if not self._recovery_is_safe(result) or self.ledger.unresolved_orders():
+                self.state = WorkerState.BLOCKED_RECONCILIATION
+                self.lock.release()
+                return self.status()
+            self.state = (
+                WorkerState.PAUSED_KILL_SWITCH
+                if self.ledger.kill_switch_active()
+                else WorkerState.READY_IDLE
+            )
+        except Exception as exc:
+            self.last_recovery = {"error": type(exc).__name__}
             self.state = WorkerState.BLOCKED_RECONCILIATION
-        else:
-            self.state = WorkerState.READY_IDLE
+            self.lock.release()
         return self.status()
 
     def stop(self) -> dict:
