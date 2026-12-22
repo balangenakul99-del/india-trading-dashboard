@@ -80,3 +80,29 @@ worker bootstrap that creates an Angel One authenticated session outside the
 Streamlit process. Do not copy credentials into environment files or command
 lines to work around this. The next integration must reuse the OS credential
 vault and explicit login flow, and must be tested without placing orders.
+
+## Interactive Windows bootstrap
+
+The repository includes `tools/run_readonly_worker.py` for an explicitly
+launched local Windows process. It prompts with hidden input for the Angel One
+API key, MPIN, current six-digit TOTP, and ZeroIP bearer token; the client code
+and registered proxy IPv6 are entered normally. These values are used in
+memory for this process only and are not saved to the keyring, files,
+environment variables, command-line arguments, or logs.
+
+Launch from the repository root:
+
+```cmd
+py tools\\run_readonly_worker.py
+```
+
+The bootstrap verifies that ZeroIP egress matches the entered IPv6 address,
+performs one Angel One login, constructs only the read-only account API, opens
+the Windows-local account ledger, and starts the supervised reconciliation
+loop. Press Ctrl+C for graceful shutdown. If authentication, proxy verification,
+or reconciliation fails, the process exits without placing an order.
+
+This bootstrap intentionally requires interactive credentials on each launch.
+It does not yet support Windows Task Scheduler unattended startup, automatic
+session renewal, or a persistent credential-vault workflow. Do not pass secrets
+as command-line arguments or add them to environment files to bypass prompts.
