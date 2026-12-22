@@ -63,3 +63,20 @@ place API keys, JWTs, TOTP seeds, or other credentials in this module.
 
 Live order routing remains disabled. This stage does not authorize real-money
 orders.
+
+
+## Supervised process loop
+
+`backend.worker_process.run_worker_process(worker, ...)` provides a small
+process-level loop for a host that has already constructed the authenticated
+read-only worker. It starts once, performs read-only reconciliation every
+1–60 seconds (default 5 seconds), reports status through an optional callback,
+and releases the lock on graceful stop. A failed refresh exits with status 2.
+It has no strategy or order-submission callback.
+
+This is a lifecycle primitive, **not yet a ready-to-run Windows service or
+standalone command**. The repository does not yet have a safe, independent
+worker bootstrap that creates an Angel One authenticated session outside the
+Streamlit process. Do not copy credentials into environment files or command
+lines to work around this. The next integration must reuse the OS credential
+vault and explicit login flow, and must be tested without placing orders.
