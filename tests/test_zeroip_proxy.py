@@ -177,3 +177,29 @@ def test_account_read_rejects_unlisted_paths_and_proxy_credentials():
             {"Proxy-Authorization": "Bearer leaked"},
         )
     assert pool.calls == []
+
+def test_authentication_post_uses_exact_login_path_and_no_retry():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    transport.post_authentication(
+        {"clientcode": "client", "password": "mpin", "totp": "123456"},
+        {"X-PrivateKey": "api", "X-ClientPublicIP": "2001:db8::1"},
+    )
+    args, kwargs = pool.calls[0]
+    assert args[0] == "POST"
+    assert args[1].endswith("/rest/auth/angelbroking/user/v1/loginByPassword")
+    assert kwargs["retries"] is False
+    assert kwargs["redirect"] is False
+    assert json.loads(kwargs["body"])["clientcode"] == "client"
+    assert "Proxy-Authorization" not in kwargs["headers"]
+
+
+def test_authentication_rejects_proxy_credentials_in_origin_headers():
+    pool = FakePool()
+    transport = ZeroIPOrderTransport(config(), proxy_manager=pool)
+    with pytest.raises(ValueError, match="Proxy credentials"):
+        transport.post_authentication(
+            {"clientcode": "client"},
+            {"Proxy-Authorization": "Bearer leaked"},
+        )
+    assert pool.calls == []
