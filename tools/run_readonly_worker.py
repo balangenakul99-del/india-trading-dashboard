@@ -173,7 +173,7 @@ def main() -> int:
         return 130
     except Exception as exc:
         # Avoid printing request objects, headers, response bodies, or secrets.
-        print(f"Worker startup/reconciliation failed: {type(exc).__name__}: {str(exc)[:200]}")
+        print(f"Worker startup/reconciliation failed ({type(exc).__name__}).")
         return 2
 
 
