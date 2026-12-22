@@ -7,7 +7,6 @@ clients, and it has no order-submission capability.
 from __future__ import annotations
 
 from threading import Event
-from time import monotonic
 from typing import Callable
 
 from backend.execution_worker import ExecutionWorkerSupervisor
