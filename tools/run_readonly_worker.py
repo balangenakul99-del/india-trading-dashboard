@@ -7,6 +7,7 @@ does not construct an order API and cannot submit broker orders.
 from __future__ import annotations
 
 import getpass
+import json
 import ipaddress
 import socket
 import sys
@@ -18,11 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-
-ANGEL_LOGIN_URL = (
-    "https://apiconnect-v2.angelone.in/"
-    "rest/auth/angelbroking/user/v1/loginByPassword"
-)
 
 
 def _local_ip() -> str:
@@ -44,12 +40,9 @@ def _mac_address() -> str:
     return ":".join(f"{part:02x}" for part in octets)
 
 
-def _angel_login(*, api_key: str, client_code: str, mpin: str, totp: str,
-                 local_ip: str, public_ip: str, mac_address: str):
-    import requests
-
+def _angel_login(*, transport, api_key: str, client_code: str, mpin: str,
+                 totp: str, local_ip: str, public_ip: str, mac_address: str):
     headers = {
-        "Content-Type": "application/json",
         "Accept": "application/json",
         "X-UserType": "USER",
         "X-SourceID": "WEB",
@@ -59,18 +52,19 @@ def _angel_login(*, api_key: str, client_code: str, mpin: str, totp: str,
         "X-ClientPublicIP": public_ip,
         "X-MACAddress": mac_address,
     }
-    response = requests.post(
-        ANGEL_LOGIN_URL,
-        headers=headers,
-        json={"clientcode": client_code, "password": mpin, "totp": totp},
-        timeout=(5, 20),
+    response = transport.post_authentication(
+        {"clientcode": client_code, "password": mpin, "totp": totp},
+        headers,
     )
-    response.raise_for_status()
-    payload = response.json()
+    if int(getattr(response, "status", 0)) != 200:
+        raise RuntimeError("Angel One authentication endpoint did not return HTTP 200.")
+    try:
+        payload = json.loads(response.data.decode("utf-8"))
+    except (AttributeError, UnicodeError, ValueError) as exc:
+        raise RuntimeError("Angel One returned an invalid authentication response.") from exc
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict) or payload.get("status") is not True:
-        message = payload.get("message", "Angel One login failed.") if isinstance(payload, dict) else "Invalid Angel One login response."
-        raise RuntimeError(str(message)[:200])
+        raise RuntimeError("Angel One authentication was rejected.")
     jwt = str(data.get("jwtToken", "")).strip()
     if not jwt:
         raise RuntimeError("Angel One login response did not contain a session token.")
@@ -120,6 +114,7 @@ def main() -> int:
         mac = _mac_address()
         public_ip = str(ipaddress.ip_address(egress["observed_ipv6"]))
         jwt = _angel_login(
+            transport=transport,
             api_key=api_key,
             client_code=client_code,
             mpin=mpin,
