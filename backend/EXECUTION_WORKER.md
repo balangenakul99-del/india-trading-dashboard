@@ -74,12 +74,10 @@ read-only worker. It starts once, performs read-only reconciliation every
 and releases the lock on graceful stop. A failed refresh exits with status 2.
 It has no strategy or order-submission callback.
 
-This is a lifecycle primitive, **not yet a ready-to-run Windows service or
-standalone command**. The repository does not yet have a safe, independent
-worker bootstrap that creates an Angel One authenticated session outside the
-Streamlit process. Do not copy credentials into environment files or command
-lines to work around this. The next integration must reuse the OS credential
-vault and explicit login flow, and must be tested without placing orders.
+This is a lifecycle primitive, **not a Windows service or unattended task**.
+The interactive bootstrap described below creates a separate authenticated
+session outside Streamlit, but requires credentials to be entered at every
+launch. Do not copy credentials into environment files or command lines.
 
 ## Interactive Windows bootstrap
 
