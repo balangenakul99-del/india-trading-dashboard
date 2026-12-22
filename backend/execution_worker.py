@@ -59,8 +59,30 @@ class ExecutionWorkerSupervisor:
             if not isinstance(result, dict):
                 raise ValueError("Reconciliation returned an invalid result.")
             self.last_recovery = result
-            manual_review = result.get("manual_review", [])
-            if not isinstance(manual_review, list) or manual_review:
+            reconciled = result.get("reconciled")
+            manual_review = result.get("manual_review")
+            snapshot_timestamp = result.get("snapshot_timestamp")
+            try:
+                from datetime import datetime
+                stamp = datetime.fromisoformat(str(snapshot_timestamp))
+                timestamp_valid = stamp.tzinfo is not None
+            except (TypeError, ValueError):
+                timestamp_valid = False
+            try:
+                open_positions = int(result.get("open_nfo_positions"))
+                pending_orders = int(result.get("pending_nfo_orders"))
+                counts_valid = open_positions >= 0 and pending_orders >= 0
+            except (TypeError, ValueError, OverflowError):
+                counts_valid = False
+            if (
+                not isinstance(reconciled, list)
+                or not isinstance(manual_review, list)
+                or manual_review
+                or not timestamp_valid
+                or not counts_valid
+                or open_positions != 0
+                or pending_orders != 0
+            ):
                 self.state = WorkerState.BLOCKED_RECONCILIATION
                 self.lock.release()
                 return self.status()
