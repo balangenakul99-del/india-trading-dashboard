@@ -14,10 +14,10 @@ class FakeTransport:
 
     def post_authentication(self, payload, headers):
         self.calls.append((payload, headers))
+        self_payload = self.payload
         class Response:
             status = 200
             data = json.dumps(self_payload).encode("utf-8")
-        self_payload = self.payload
         return Response()
 
 
