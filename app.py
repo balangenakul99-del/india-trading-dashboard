@@ -1188,7 +1188,7 @@ def page_fno():
 
     with live_tab:
         st.caption("Angel One live F&O readiness workspace. It monitors verified market data and broker readiness; live order placement remains locked until all execution and recovery controls pass.")
-        page_auto_fno(load_data, angel_instrument_master, angel_full_quotes)
+        page_auto_fno(load_data, angel_instrument_master, angel_full_quotes, angel_login)
 
     with angel_tab:
         page_angel_live()
