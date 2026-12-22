@@ -3,7 +3,13 @@ from backend.execution_worker import ExecutionWorkerSupervisor, WorkerState
 
 
 def clean_recovery():
-    return {"reconciled": [], "manual_review": []}
+    return {
+        "reconciled": [],
+        "manual_review": [],
+        "snapshot_timestamp": "2026-12-22T10:00:00+05:30",
+        "open_nfo_positions": 0,
+        "pending_nfo_orders": 0,
+    }
 
 
 def test_worker_starts_paused_by_default_and_never_clears_kill_switch(tmp_path):
@@ -101,3 +107,19 @@ def test_unresolved_intent_blocks_worker_even_after_reconcile(tmp_path):
     assert result["state"] == WorkerState.BLOCKED_RECONCILIATION.value
     assert result["unresolved_intents"] == 1
     assert result["lock_held"] is False
+
+
+
+def test_worker_blocks_malformed_or_incomplete_reconciliation(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "execution.sqlite3")
+    ledger.set_kill_switch(False, reason="isolated test")
+    for result in (
+        {"manual_review": []},
+        {**clean_recovery(), "snapshot_timestamp": "not-a-timestamp"},
+        {**clean_recovery(), "pending_nfo_orders": 1},
+        {**clean_recovery(), "open_nfo_positions": 1},
+    ):
+        worker = ExecutionWorkerSupervisor(ledger=ledger, reconcile=lambda r=result: r)
+        status = worker.start()
+        assert status["state"] == WorkerState.BLOCKED_RECONCILIATION.value
+        assert status["lock_held"] is False
