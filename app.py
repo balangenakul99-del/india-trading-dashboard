@@ -1317,4 +1317,25 @@ def page_ai_scenario_lab():
     page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior,
                       research_market_read, angel_instrument_master, angel_full_quotes)
 
+# Render the selected workspace. Without this dispatch, Streamlit only shows
+# the title/caption above and leaves the rest of the page empty.
+WORKSPACES = {
+    "Dashboard": page_dashboard,
+    "Market Scanner": page_scanner,
+    "F&O Desk": page_fno,
+    "AI Scenario Lab": page_ai_scenario_lab,
+    "Market Research": page_research,
+    "Entry & Exit": page_entry_exit,
+    "Time Machine": page_time_machine,
+    "Risk Manager": page_risk,
+    "Alerts": page_alerts,
+}
 
+st.sidebar.title("India Trading Desk")
+selected_workspace = st.sidebar.radio(
+    "Workspace",
+    list(WORKSPACES),
+    index=0,
+    key="main_workspace",
+)
+WORKSPACES[selected_workspace]()
