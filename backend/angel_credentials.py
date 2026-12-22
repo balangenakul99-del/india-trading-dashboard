@@ -6,6 +6,7 @@ No plaintext file, SQLite row, environment variable, or session token is persist
 from __future__ import annotations
 
 import json
+import sys
 
 SERVICE_NAME = "india-trading-desk.angel-one"
 WORKER_SERVICE_NAME = "india-trading-desk.readonly-worker"
@@ -30,6 +31,17 @@ def _keyring_module():
         raise CredentialStoreUnavailable(
             "No secure operating-system credential vault is available. On Windows, use Windows Credential Manager."
         )
+    if sys.platform == "win32":
+        try:
+            from keyring.backends.Windows import WinVaultKeyring
+        except ImportError as exc:
+            raise CredentialStoreUnavailable(
+                "Windows Credential Manager support is unavailable; refusing non-native storage."
+            ) from exc
+        if not isinstance(backend, WinVaultKeyring):
+            raise CredentialStoreUnavailable(
+                "The active keyring is not Windows Credential Manager; refusing alternate storage."
+            )
     return keyring
 
 
