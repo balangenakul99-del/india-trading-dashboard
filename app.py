@@ -235,7 +235,10 @@ def page_dashboard():
         average_gain = delta.clip(lower=0).rolling(14, min_periods=14).mean()
         average_loss = -delta.clip(upper=0).rolling(14, min_periods=14).mean()
         relative_strength = average_gain / average_loss.replace(0, np.nan)
-        d["RSI 14"] = 100 - (100 / (1 + relative_strength))
+        rsi = 100 - (100 / (1 + relative_strength))
+        rsi = rsi.mask((average_loss == 0) & (average_gain > 0), 100)
+        rsi = rsi.mask((average_loss == 0) & (average_gain == 0), 50)
+        d["RSI 14"] = rsi
 
         latest = float(d["Close"].iloc[-1])
         first = float(d["Close"].iloc[0])
