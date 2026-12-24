@@ -15,6 +15,7 @@ from fno_auto import page_auto_fno
 from ai_scenario_lab import page_scenario_lab
 from megabull_api import get_megabull_api_key, get_instrument_master, get_ltp, get_index_token
 from backend.angel_stream import AngelOneStreamManager, classify_tick_freshness
+from backend.angel_dashboard import latest_fresh_tick, resolve_dashboard_instruments, ticks_to_minute_bars
 from backend.option_selection import black_scholes_greeks
 from ui_theme import apply_theme
 
@@ -163,13 +164,9 @@ def orb_signal(df, minutes=15):
 def money(x):
     return f"₹{x:,.2f}"
 
-@st.fragment(run_every="15s")
+@st.fragment(run_every="1s")
 def page_dashboard():
     now = datetime.now(IST)
-    market_minutes = now.hour * 60 + now.minute
-    weekday = now.weekday() < 5
-    in_session = weekday and (9 * 60 + 15 <= market_minutes <= 15 * 60 + 30)
-
     st.markdown(
         f"""
         <div class="dashboard-hero">
@@ -177,7 +174,7 @@ def page_dashboard():
             <div>
               <div class="dashboard-kicker">INDIA MARKETS / COMMAND CENTRE</div>
               <div class="dashboard-heading">Your market, at a glance.</div>
-              <div class="dashboard-subtitle">Index pulse, watchlist structure and a clear view of data freshness.</div>
+              <div class="dashboard-subtitle">Angel One exchange ticks · live index pulse · session-only price structure.</div>
             </div>
             <div class="dashboard-hero-meta">
               <span class="dashboard-mode">PAPER MODE · NO LIVE ORDERS</span>
@@ -189,110 +186,195 @@ def page_dashboard():
         unsafe_allow_html=True,
     )
 
-    st.markdown("#### Index pulse")
-    render_yahoo_live_quotes()
-    st.caption(
-        "Reference prices are from Yahoo Finance and may be delayed or incomplete. "
-        "They are not Angel One exchange-timestamped stream ticks."
-    )
+    if not st.session_state.get("angel_jwt"):
+        st.warning("Angel One is not connected in this session.")
+        st.info("Open F&O Desk → Angel One Live Data, connect your read-only Angel One session, then return here.")
+        st.caption("The dashboard no longer uses Yahoo Finance or a REST polling fallback for prices.")
+        return
 
-    st.markdown("#### Market session")
-    session_col, time_col, data_col = st.columns(3)
-    with session_col:
-        st.metric("NSE time-window estimate", "IN SESSION" if in_session else "OFF SESSION")
+    feed_token = str(st.session_state.get("angel_feed", "")).strip()
+    api_key = str(st.session_state.get("angel_api", "")).strip()
+    client_code = str(st.session_state.get("angel_client", "")).strip()
+    jwt = str(st.session_state.get("angel_jwt", "")).strip()
+    if not all((feed_token, api_key, client_code, jwt)):
+        st.error("Angel One session is missing its market-feed token or account context. Reconnect under F&O Desk → Angel One Live Data.")
+        return
+
+    try:
+        master = angel_instrument_master()
+        symbol = st.text_input("NSE cash symbol", "RELIANCE", key="dash_symbol").strip().upper()
+        instruments = resolve_dashboard_instruments(master, symbol)
+    except Exception as exc:
+        st.error(f"Angel One instrument master is unavailable ({type(exc).__name__}). No alternate data source will be used.")
+        return
+
+    manager = st.session_state.get("angel_stream_manager")
+    if manager is None:
+        manager = AngelOneStreamManager()
+        st.session_state["angel_stream_manager"] = manager
+
+    index_groups = {}
+    for _, (exchange_type, token) in instruments["indexes"].items():
+        index_groups.setdefault(exchange_type, []).append(token)
+    if instruments["equity"]:
+        index_groups.setdefault(instruments["equity"]["exchange_type"], []).append(instruments["equity"]["token"])
+    token_groups = [
+        {"exchangeType": exchange_type, "tokens": sorted(set(tokens))}
+        for exchange_type, tokens in index_groups.items() if tokens
+    ]
+
+    controls_left, controls_right = st.columns([1, 3])
+    snapshot = manager.snapshot()
+    stream_alive = bool(snapshot.get("thread_alive"))
+    stream_connected = stream_alive and str(snapshot.get("status", "")).lower() == "connected"
+    with controls_left:
+        if st.button("Start / reconnect Angel One feed", key="dashboard_start_angel", use_container_width=True):
+            try:
+                current = manager.snapshot()
+                if current.get("thread_alive"):
+                    if str(current.get("status", "")).lower() == "connected":
+                        started = manager.subscribe(token_groups)
+                    else:
+                        manager.stop()
+                        started = manager.start(
+                            api_key=api_key, client_code=client_code,
+                            jwt_token=jwt, feed_token=feed_token,
+                            token_groups=token_groups,
+                        )
+                else:
+                    started = manager.start(
+                        api_key=api_key, client_code=client_code,
+                        jwt_token=jwt, feed_token=feed_token,
+                        token_groups=token_groups,
+                    )
+                if started:
+                    st.success("Angel One market-data stream start/subscription requested.")
+                else:
+                    st.warning("The feed is not ready yet. Check the stream status and retry if it remains disconnected.")
+            except Exception as exc:
+                st.error(f"Angel One stream could not start ({type(exc).__name__}).")
+    with controls_right:
         st.caption(
-            "Weekday/time estimate only. This dashboard does not verify exchange holidays "
-            "or special sessions."
+            f"WebSocket: {str(snapshot.get('status', 'disconnected')).upper()} · "
+            f"{snapshot.get('status_detail', 'No stream status')} · "
+            "Angel One SmartAPI WebSocket 2.0, read-only."
         )
-    with time_col:
-        st.metric("India time", now.strftime("%I:%M:%S %p"))
-        st.caption(now.strftime("%A, %d %B %Y") + " · Asia/Kolkata")
-    with data_col:
-        st.metric("Execution mode", "PAPER ONLY")
-        st.caption("This market overview cannot place orders. Live order routing remains locked.")
 
-    st.divider()
-    st.markdown("#### Watchlist technical view")
-    controls = st.columns([1.2, 1, 1.7])
-    with controls[0]:
-        symbol = st.text_input("NSE symbol", "RELIANCE", key="dash_symbol").strip().upper()
-    with controls[1]:
-        chart_period = st.selectbox("Chart window", ["1 day", "5 days"], index=0, key="dash_period")
-    with controls[2]:
-        st.caption("EMA 9 / EMA 21 and RSI 14 are descriptive indicators calculated from available Yahoo candles.")
+    snapshot = manager.snapshot()
+    stream_connected = bool(
+        snapshot.get("thread_alive")
+        and str(snapshot.get("status", "")).lower() == "connected"
+    )
+    if stream_connected:
+        try:
+            manager.subscribe(token_groups)
+        except Exception:
+            pass
+        snapshot = manager.snapshot()
 
-    period = "1d" if chart_period == "1 day" else "5d"
-    interval = "1m" if period == "1d" else "5m"
-    d = load_data(symbol, period, interval) if symbol else pd.DataFrame()
+    if not stream_connected:
+        st.info("Waiting for the Angel One WebSocket. Start the feed above; prices will remain unavailable until verified exchange ticks arrive.")
+        return
 
-    if d.empty:
-        st.info("No chart data is available for this symbol right now. Check the NSE symbol or try again later.")
+    st.markdown("#### Live index pulse")
+    index_cols = st.columns(max(1, len(instruments["indexes"])))
+    for col, (label, (exchange_type, token)) in zip(index_cols, instruments["indexes"].items()):
+        tick = latest_fresh_tick(snapshot.get("ticks", []), exchange_type, token, now=datetime.now(IST))
+        with col:
+            if tick is None:
+                st.metric(label, "Waiting for fresh tick")
+                st.caption("No fresh verified Angel One exchange tick.")
+            else:
+                ltp = float(tick["ltp"])
+                previous_close = float(tick.get("previous_close") or 0)
+                delta = ltp - previous_close if previous_close > 0 else None
+                delta_pct = (delta / previous_close * 100) if delta is not None else None
+                st.metric(
+                    label, f"₹{ltp:,.2f}",
+                    f"{delta:+,.2f} ({delta_pct:+.2f}%)" if delta_pct is not None else None,
+                )
+                st.caption(f"Exchange tick · {tick['exchange_timestamp']}")
+
+    st.markdown("#### Live NSE watchlist")
+    equity = instruments.get("equity")
+    if not equity:
+        st.warning(f"{symbol} did not resolve to one exact NSE cash-equity token in Angel One's instrument master.")
+        st.caption("Enter the NSE trading symbol (for example RELIANCE, INFY or HDFCBANK). No guessed token is subscribed.")
+        return
+
+    # The selected equity is added to the same socket; the manager deduplicates
+    # subscriptions, so rerendering this one-second fragment does not resend it.
+    try:
+        manager.subscribe([{
+            "exchangeType": equity["exchange_type"],
+            "tokens": [equity["token"]],
+        }])
+    except Exception:
+        pass
+    snapshot = manager.snapshot()
+    tick = latest_fresh_tick(
+        snapshot.get("ticks", []), equity["exchange_type"], equity["token"],
+        now=datetime.now(IST),
+    )
+    history = manager.tick_history(equity["exchange_type"], equity["token"])
+    bars = ticks_to_minute_bars(history, equity["exchange_type"], equity["token"])
+
+    if tick is None:
+        st.info(f"Waiting for a fresh Angel One tick for {equity['symbol']}.")
     else:
-        d = d.copy()
-        d["EMA 9"] = d["Close"].ewm(span=9, adjust=False).mean()
-        d["EMA 21"] = d["Close"].ewm(span=21, adjust=False).mean()
-        delta = d["Close"].diff()
-        average_gain = delta.clip(lower=0).rolling(14, min_periods=14).mean()
-        average_loss = -delta.clip(upper=0).rolling(14, min_periods=14).mean()
-        relative_strength = average_gain / average_loss.replace(0, np.nan)
-        rsi = 100 - (100 / (1 + relative_strength))
-        rsi = rsi.mask((average_loss == 0) & (average_gain > 0), 100)
-        rsi = rsi.mask((average_loss == 0) & (average_gain == 0), 50)
-        d["RSI 14"] = rsi
+        ltp = float(tick["ltp"])
+        previous_close = float(tick.get("previous_close") or 0)
+        delta = ltp - previous_close if previous_close > 0 else None
+        delta_pct = (delta / previous_close * 100) if delta is not None else None
+        q1, q2, q3 = st.columns(3)
+        q1.metric("Latest LTP", f"₹{ltp:,.2f}", f"{delta:+,.2f} ({delta_pct:+.2f}%)" if delta_pct is not None else None)
+        q2.metric("Tick freshness", "FRESH")
+        q3.metric("Exchange", "NSE cash")
+        st.caption(f"Last exchange timestamp: {tick['exchange_timestamp']} · token {equity['token']}")
 
-        latest = float(d["Close"].iloc[-1])
-        first = float(d["Close"].iloc[0])
-        change = latest - first
-        change_pct = (change / first * 100) if first else 0.0
-        high = float(d["High"].max())
-        low = float(d["Low"].min())
-        ema_fast = float(d["EMA 9"].iloc[-1])
-        ema_slow = float(d["EMA 21"].iloc[-1])
-        trend = "Bullish structure" if ema_fast > ema_slow else "Bearish structure" if ema_fast < ema_slow else "Flat structure"
-        rsi_value = d["RSI 14"].iloc[-1]
-        rsi_label = f"{float(rsi_value):.1f}" if pd.notna(rsi_value) else "Unavailable"
+    if not bars.empty:
+        chart_data = bars.copy()
+        chart_data["EMA 9"] = chart_data["Close"].ewm(span=9, adjust=False).mean()
+        chart_data["EMA 21"] = chart_data["Close"].ewm(span=21, adjust=False).mean()
+        delta_series = chart_data["Close"].diff()
+        gain = delta_series.clip(lower=0).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+        loss = -delta_series.clip(upper=0).ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - (100 / (1 + rs))
+        rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+        rsi = rsi.mask((loss == 0) & (gain == 0), 50)
+        chart_data["RSI 14"] = rsi
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Latest close", money(latest), f"{change:+.2f} ({change_pct:+.2f}%)")
-        m2.metric("Period high", money(high))
-        m3.metric("Period low", money(low))
-        m4.metric("EMA structure", trend)
-
-        chart_data = d.reset_index()
-        time_column = chart_data.columns[0]
         chart = px.line(
-            chart_data,
-            x=time_column,
+            chart_data.reset_index(),
+            x="Datetime",
             y=["Close", "EMA 9", "EMA 21"],
-            title=f"{symbol} · {chart_period} price and trend structure",
+            title=f"{equity['symbol']} · Angel One live-session 1-minute bars",
         )
-        chart.update_traces(hovertemplate="₹%{y:,.2f}<extra></extra>")
         chart.update_layout(
-            height=430,
-            margin={"l": 8, "r": 8, "t": 52, "b": 8},
-            legend_title_text="",
-            xaxis_title=None,
-            yaxis_title="Price (₹)",
+            height=420, margin={"l": 8, "r": 8, "t": 52, "b": 8},
+            legend_title_text="", xaxis_title=None, yaxis_title="Price (₹)",
             hovermode="x unified",
         )
-        chart.update_xaxes(showgrid=False)
-        chart.update_yaxes(tickprefix="₹", separatethousands=True, gridcolor="rgba(148,163,184,0.12)")
+        chart.update_yaxes(tickprefix="₹", separatethousands=True)
         st.plotly_chart(chart, use_container_width=True, config={"displayModeBar": False})
-
-        structure_col, rsi_col, candle_col = st.columns(3)
-        structure_col.metric("EMA 9", money(ema_fast))
-        rsi_col.metric("RSI 14", rsi_label)
-        candle_col.metric("Available candles", f"{len(d):,}")
+        last_rsi = chart_data["RSI 14"].iloc[-1]
+        e1, e2, e3 = st.columns(3)
+        e1.metric("EMA 9", f"₹{chart_data['EMA 9'].iloc[-1]:,.2f}")
+        e2.metric("EMA 21", f"₹{chart_data['EMA 21'].iloc[-1]:,.2f}")
+        e3.metric("RSI 14", f"{float(last_rsi):.1f}" if pd.notna(last_rsi) else "Building")
         st.caption(
-            f"Latest available candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')}. "
-            "EMA/RSI are descriptive calculations on Yahoo data, not verified exchange signals "
-            "and not automatic entry instructions."
+            f"{len(bars):,} one-minute bars built from verified Angel One exchange ticks since this feed session began. "
+            "Bars and indicators are for monitoring only, not automatic entry signals."
         )
+    else:
+        st.info("Collecting Angel One ticks. The first one-minute bar will appear as trades are received.")
 
     st.divider()
     st.caption(
-        "Research and monitoring only · No order placement from this page · "
-        "Use the dedicated F&O workspace for Angel One stream and account-readiness checks."
+        "Prices and chart are sourced only from Angel One SmartAPI WebSocket ticks. "
+        "The screen redraws once per second from the in-memory stream cache; it does not request a new quote every second. "
+        "If exchange ticks stop, stale values are not presented as live. No order placement is available here."
     )
 
 @st.fragment(run_every="60s")
