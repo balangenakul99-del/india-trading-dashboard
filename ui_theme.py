@@ -133,7 +133,7 @@ def apply_theme():
             color: #a9caff; font-size: .66rem; font-weight: 750; letter-spacing: .08em; }
         .dashboard-clock { color: var(--idt-muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
         .dashboard-heading { margin-top: .4rem; }
-                @media (max-width: 760px) {
+        @media (max-width: 760px) {
             .block-container { padding: 1rem .85rem 2rem; }
             [data-testid="stMetric"] { padding: 10px 11px; min-height: 90px; }
             [data-testid="stMetricValue"] { font-size: 1.2rem; }
