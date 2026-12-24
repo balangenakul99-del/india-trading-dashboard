@@ -66,12 +66,18 @@ def resolve_dashboard_instruments(master, equity_symbol="RELIANCE"):
 
 def latest_fresh_tick(ticks, exchange_type, token, *, now=None, max_age_seconds=30):
     """Return the newest fresh, verified Angel One tick for an exact instrument."""
-    matches = [
-        tick for tick in (ticks or [])
-        if int(tick.get("exchange_type", 0)) == int(exchange_type)
-        and str(tick.get("instrument_token", "")) == str(token)
-        and tick.get("exchange_time_verified") is True
-    ]
+    matches = []
+    for tick in ticks or []:
+        try:
+            matches_exchange = int(tick.get("exchange_type", 0)) == int(exchange_type)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if (
+            matches_exchange
+            and str(tick.get("instrument_token", "")) == str(token)
+            and tick.get("exchange_time_verified") is True
+        ):
+            matches.append(tick)
     if not matches:
         return None
     tick = max(matches, key=lambda item: str(item.get("exchange_timestamp", "")))
@@ -93,13 +99,13 @@ def ticks_to_minute_bars(ticks, exchange_type, token, *, limit=500):
     """Build session-only one-minute OHLC bars from verified exchange-time ticks."""
     rows = []
     for tick in ticks or []:
-        if (
-            int(tick.get("exchange_type", 0)) != int(exchange_type)
-            or str(tick.get("instrument_token", "")) != str(token)
-            or tick.get("exchange_time_verified") is not True
-        ):
-            continue
         try:
+            if (
+                int(tick.get("exchange_type", 0)) != int(exchange_type)
+                or str(tick.get("instrument_token", "")) != str(token)
+                or tick.get("exchange_time_verified") is not True
+            ):
+                continue
             stamp = pd.Timestamp(tick["exchange_timestamp"])
             price = float(tick["ltp"])
             if stamp.tzinfo is None or not math.isfinite(price) or price <= 0:
