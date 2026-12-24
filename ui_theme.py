@@ -125,6 +125,14 @@ def apply_theme():
         .dashboard-kicker { color: var(--idt-green); font-size: .68rem; font-weight: 750; letter-spacing: .16em; }
         .dashboard-heading { color: var(--idt-text); font: 700 clamp(1.5rem, 2.8vw, 2.1rem) 'Space Grotesk', sans-serif; letter-spacing: -.04em; margin-top: .35rem; }
         .dashboard-subtitle { color: var(--idt-muted); font-size: .9rem; margin-top: .2rem; }
+        .dashboard-hero { padding: 1.25rem 1.35rem; }
+        .dashboard-hero-top { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; flex-wrap: wrap; }
+        .dashboard-hero-meta { display: flex; flex-direction: column; align-items: flex-end; gap: .55rem; }
+        .dashboard-mode { display: inline-flex; padding: .45rem .7rem; border-radius: 999px;
+            border: 1px solid rgba(110, 168, 254, .28); background: rgba(110, 168, 254, .08);
+            color: #a9caff; font-size: .66rem; font-weight: 750; letter-spacing: .08em; }
+        .dashboard-clock { color: var(--idt-muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
+        .dashboard-heading { margin-top: .4rem; }
         @media (max-width: 760px) {
             .block-container { padding: 1rem .85rem 2rem; }
             [data-testid="stMetric"] { padding: 10px 11px; min-height: 90px; }

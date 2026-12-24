@@ -171,38 +171,55 @@ def page_dashboard():
     in_session = weekday and (9 * 60 + 15 <= market_minutes <= 15 * 60 + 30)
 
     st.markdown(
-        """
+        f"""
         <div class="dashboard-hero">
-          <div class="dashboard-kicker">INDIA MARKETS / LIVE WORKSPACE</div>
-          <div class="dashboard-heading">Market overview</div>
-          <div class="dashboard-subtitle">A focused view of index direction, watchlist activity and market-data freshness.</div>
+          <div class="dashboard-hero-top">
+            <div>
+              <div class="dashboard-kicker">INDIA MARKETS / COMMAND CENTRE</div>
+              <div class="dashboard-heading">Your market, at a glance.</div>
+              <div class="dashboard-subtitle">Index pulse, watchlist structure and a clear view of data freshness.</div>
+            </div>
+            <div class="dashboard-hero-meta">
+              <span class="dashboard-mode">PAPER MODE · NO LIVE ORDERS</span>
+              <span class="dashboard-clock">{now.strftime("%a, %d %b · %I:%M:%S %p")} IST</span>
+            </div>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    left, right = st.columns([1.7, 1], gap="large")
-    with left:
-        st.markdown("#### Index monitor")
-        render_yahoo_live_quotes()
-        st.caption("Yahoo Finance snapshot • screen refresh every 15 seconds • data fetch cached for 20 seconds • quotes may be delayed, incomplete or rate-limited.")
-    with right:
-        st.markdown("#### Session monitor")
-        status = "Within regular trading hours" if in_session else "Outside regular trading hours"
-        st.metric("NSE session estimate", "IN SESSION" if in_session else "OFF SESSION")
-        st.caption(status + " • Weekday/time check only; exchange holidays are not checked.")
+    st.markdown("#### Index pulse")
+    render_yahoo_live_quotes()
+    st.caption(
+        "Reference prices are from Yahoo Finance and may be delayed or incomplete. "
+        "They are not Angel One exchange-timestamped stream ticks."
+    )
+
+    st.markdown("#### Market session")
+    session_col, time_col, data_col = st.columns(3)
+    with session_col:
+        st.metric("NSE time-window estimate", "IN SESSION" if in_session else "OFF SESSION")
+        st.caption(
+            "Weekday/time estimate only. This dashboard does not verify exchange holidays "
+            "or special sessions."
+        )
+    with time_col:
         st.metric("India time", now.strftime("%I:%M:%S %p"))
-        st.caption(now.strftime("%A, %d %B %Y") + " • IST")
+        st.caption(now.strftime("%A, %d %B %Y") + " · Asia/Kolkata")
+    with data_col:
+        st.metric("Execution mode", "PAPER ONLY")
+        st.caption("This market overview cannot place orders. Live order routing remains locked.")
 
     st.divider()
-    st.markdown("#### Watchlist chart")
-    controls = st.columns([1.2, 1, 2])
+    st.markdown("#### Watchlist technical view")
+    controls = st.columns([1.2, 1, 1.7])
     with controls[0]:
         symbol = st.text_input("NSE symbol", "RELIANCE", key="dash_symbol").strip().upper()
     with controls[1]:
-        chart_period = st.selectbox("View", ["1 day", "5 days"], index=0, key="dash_period")
+        chart_period = st.selectbox("Chart window", ["1 day", "5 days"], index=0, key="dash_period")
     with controls[2]:
-        st.caption("Indicative market data from Yahoo Finance. Not an exchange-grade streaming feed.")
+        st.caption("EMA 9 / EMA 21 and RSI 14 are descriptive indicators calculated from available Yahoo candles.")
 
     period = "1d" if chart_period == "1 day" else "5d"
     interval = "1m" if period == "1d" else "5m"
@@ -211,31 +228,49 @@ def page_dashboard():
     if d.empty:
         st.info("No chart data is available for this symbol right now. Check the NSE symbol or try again later.")
     else:
+        d = d.copy()
+        d["EMA 9"] = d["Close"].ewm(span=9, adjust=False).mean()
+        d["EMA 21"] = d["Close"].ewm(span=21, adjust=False).mean()
+        delta = d["Close"].diff()
+        average_gain = delta.clip(lower=0).rolling(14, min_periods=14).mean()
+        average_loss = -delta.clip(upper=0).rolling(14, min_periods=14).mean()
+        relative_strength = average_gain / average_loss.replace(0, np.nan)
+        rsi = 100 - (100 / (1 + relative_strength))
+        rsi = rsi.mask((average_loss == 0) & (average_gain > 0), 100)
+        rsi = rsi.mask((average_loss == 0) & (average_gain == 0), 50)
+        d["RSI 14"] = rsi
+
         latest = float(d["Close"].iloc[-1])
         first = float(d["Close"].iloc[0])
         change = latest - first
         change_pct = (change / first * 100) if first else 0.0
         high = float(d["High"].max())
         low = float(d["Low"].min())
+        ema_fast = float(d["EMA 9"].iloc[-1])
+        ema_slow = float(d["EMA 21"].iloc[-1])
+        trend = "Bullish structure" if ema_fast > ema_slow else "Bearish structure" if ema_fast < ema_slow else "Flat structure"
+        rsi_value = d["RSI 14"].iloc[-1]
+        rsi_label = f"{float(rsi_value):.1f}" if pd.notna(rsi_value) else "Unavailable"
+
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Latest close", money(latest), f"{change:+.2f} ({change_pct:+.2f}%)")
         m2.metric("Period high", money(high))
         m3.metric("Period low", money(low))
-        m4.metric("Candles", f"{len(d):,}")
+        m4.metric("EMA structure", trend)
 
         chart_data = d.reset_index()
         time_column = chart_data.columns[0]
         chart = px.line(
             chart_data,
             x=time_column,
-            y="Close",
-            title=f"{symbol} · {chart_period} price movement",
+            y=["Close", "EMA 9", "EMA 21"],
+            title=f"{symbol} · {chart_period} price and trend structure",
         )
-        chart.update_traces(line={"width": 2}, hovertemplate="₹%{y:,.2f}<extra></extra>")
+        chart.update_traces(hovertemplate="₹%{y:,.2f}<extra></extra>")
         chart.update_layout(
-            height=390,
-            margin={"l": 8, "r": 8, "t": 48, "b": 8},
-            showlegend=False,
+            height=430,
+            margin={"l": 8, "r": 8, "t": 52, "b": 8},
+            legend_title_text="",
             xaxis_title=None,
             yaxis_title="Price (₹)",
             hovermode="x unified",
@@ -243,13 +278,22 @@ def page_dashboard():
         chart.update_xaxes(showgrid=False)
         chart.update_yaxes(tickprefix="₹", separatethousands=True, gridcolor="rgba(148,163,184,0.12)")
         st.plotly_chart(chart, use_container_width=True, config={"displayModeBar": False})
+
+        structure_col, rsi_col, candle_col = st.columns(3)
+        structure_col.metric("EMA 9", money(ema_fast))
+        rsi_col.metric("RSI 14", rsi_label)
+        candle_col.metric("Available candles", f"{len(d):,}")
         st.caption(
-            f"Latest available candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')} "
-            "• Data availability and timestamps are controlled by Yahoo Finance."
+            f"Latest available candle: {d.index[-1].strftime('%d %b %Y, %I:%M:%S %p IST')}. "
+            "EMA/RSI are descriptive calculations on Yahoo data, not verified exchange signals "
+            "and not automatic entry instructions."
         )
 
     st.divider()
-    st.caption("Market research only • No order placement from this market overview.")
+    st.caption(
+        "Research and monitoring only · No order placement from this page · "
+        "Use the dedicated F&O workspace for Angel One stream and account-readiness checks."
+    )
 
 @st.fragment(run_every="60s")
 def page_scanner():
