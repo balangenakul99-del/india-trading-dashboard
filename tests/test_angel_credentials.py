@@ -43,3 +43,37 @@ def test_incomplete_credentials_are_rejected(monkeypatch):
     monkeypatch.setattr(credentials, "_keyring_module", lambda: fake)
     with pytest.raises(ValueError):
         credentials.save_credentials({"api_key": "api"})
+
+
+def test_worker_proxy_credentials_round_trip_and_account_isolation(monkeypatch):
+    fake = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring_module", lambda: fake)
+    credentials.save_worker_proxy_credentials("client-a", "proxy-secret", "2001:db8::10")
+    assert credentials.load_worker_proxy_credentials("client-a") == {
+        "client_code": "client-a", "proxy_token": "proxy-secret", "ipv6_address": "2001:db8::10",
+    }
+    assert credentials.load_worker_proxy_credentials("client-b") is None
+    assert credentials.SERVICE_NAME != credentials.WORKER_SERVICE_NAME
+
+
+@pytest.mark.parametrize("address", ["192.0.2.1", "not-an-ip", "::", "::1"])
+def test_worker_proxy_credentials_reject_unsafe_address(monkeypatch, address):
+    fake = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring_module", lambda: fake)
+    with pytest.raises(ValueError):
+        credentials.save_worker_proxy_credentials("client-a", "token", address)
+
+
+def test_worker_proxy_credentials_require_token_and_account(monkeypatch):
+    fake = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring_module", lambda: fake)
+    with pytest.raises(ValueError):
+        credentials.save_worker_proxy_credentials("client-a", "", "2001:db8::10")
+
+
+def test_delete_worker_proxy_credentials(monkeypatch):
+    fake = FakeKeyring()
+    monkeypatch.setattr(credentials, "_keyring_module", lambda: fake)
+    credentials.save_worker_proxy_credentials("client-a", "token", "2001:db8::10")
+    credentials.delete_worker_proxy_credentials("client-a")
+    assert credentials.load_worker_proxy_credentials("client-a") is None

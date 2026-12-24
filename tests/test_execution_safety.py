@@ -125,3 +125,104 @@ def test_intent_validation_rejects_bad_inputs(tmp_path):
     with pytest.raises(ValueError):
         ledger.record_broker_observation(snapshot_type="orders",
             source_timestamp="2026-12-15T09:30:00", payload=[], verified=True)
+
+
+def test_live_intent_requires_explicit_gate_and_persistent_kill_switch(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "live-ledger.sqlite3")
+    with pytest.raises(ValueError, match="explicit live-execution gate"):
+        ledger.create_intent(
+            idempotency_key="live-1", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+        )
+    with pytest.raises(RuntimeError, match="kill switch"):
+        ledger.create_intent(
+            idempotency_key="live-2", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+            allow_live=True,
+        )
+    ledger.set_kill_switch(False, reason="unit test only")
+    intent = ledger.create_intent(
+        idempotency_key="live-3", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+        allow_live=True,
+    )
+    assert intent["mode"] == "LIVE"
+    assert intent["state"] == "CREATED"
+
+
+
+def test_live_sell_intent_is_allowed_under_entry_kill_switch(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "live-ledger.sqlite3")
+    with pytest.raises(RuntimeError, match="new BUY"):
+        ledger.create_intent(
+            idempotency_key="blocked-buy", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0,
+            allow_live=True,
+        )
+    intent = ledger.create_intent(
+        idempotency_key="risk-reducing-sell", mode="LIVE",
+        instrument="NIFTY26DEC24000CE", side="SELL", quantity=65,
+        order_type="STOPLOSS_LIMIT", limit_price=9.40, allow_live=True,
+    )
+    assert intent["side"] == "SELL"
+    assert ledger.kill_switch_active()
+
+def test_created_intent_reserves_single_order_slot_atomically(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test")
+    ledger.create_intent(
+        idempotency_key="first-created", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    with pytest.raises(RuntimeError, match="unresolved or open order"):
+        ledger.create_intent(
+            idempotency_key="second-created", mode="LIVE", instrument="NIFTY26DEC24000PE",
+            side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+        )
+
+
+def test_only_matching_partial_buy_can_admit_one_risk_reducing_sell(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    partial = ledger.create_intent(
+        idempotency_key="partial-buy", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(partial["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(partial["id"], "UNKNOWN", event_type="uncertain")
+    ledger.transition(partial["id"], "PARTIALLY_FILLED", event_type="reconciled-partial")
+    exit_intent = ledger.create_intent(
+        idempotency_key="partial-exit", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="SELL", quantity=65, order_type="LIMIT", limit_price=9.5,
+        allow_live=True, allow_exit_from_partial_fill=True,
+    )
+    assert exit_intent["state"] == "CREATED"
+    with pytest.raises(RuntimeError, match="unresolved or open order"):
+        ledger.create_intent(
+            idempotency_key="duplicate-exit", mode="LIVE", instrument="NIFTY26DEC24000CE",
+            side="SELL", quantity=65, order_type="LIMIT", limit_price=9.4,
+            allow_live=True, allow_exit_from_partial_fill=True,
+        )
+
+def test_closed_partial_fill_is_terminal(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    intent = ledger.create_intent(
+        idempotency_key="closed-partial", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    ledger.transition(intent["id"], "SUBMITTING", event_type="submit")
+    ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="ack", broker_order_id="B-1")
+    ledger.transition(intent["id"], "PARTIALLY_FILLED", event_type="partial")
+    ledger.transition(intent["id"], "CLOSED", event_type="position-flat")
+    with pytest.raises(ValueError, match="Illegal order transition"):
+        ledger.transition(intent["id"], "ACKNOWLEDGED", event_type="invalid-reopen")
+
+def test_created_intent_is_in_unresolved_recovery_set(tmp_path):
+    ledger = ExecutionLedger(tmp_path / "ledger.sqlite3")
+    ledger.set_kill_switch(False, reason="test setup")
+    intent = ledger.create_intent(
+        idempotency_key="created-recovery", mode="LIVE", instrument="NIFTY26DEC24000CE",
+        side="BUY", quantity=65, order_type="LIMIT", limit_price=10.0, allow_live=True,
+    )
+    assert [row["id"] for row in ledger.unresolved_orders()] == [intent["id"]]

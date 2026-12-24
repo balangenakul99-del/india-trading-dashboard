@@ -28,7 +28,7 @@ def _verified_fresh_option_tick(candidate, *, now=None, max_age_seconds=30.0,
 
 from backend.decision import assess_option_candidate
 from backend.option_selection import rank_option_candidates
-from backend.risk import validate_paper_entry
+from backend.risk import validate_fno_entry
 from backend.scenario_engine import generate_paths
 from backend.technical_analysis import analyze_market
 
@@ -39,7 +39,7 @@ def _result(decision, reasons, technical, scenario_meta=None, **extra):
         "reasons": list(reasons),
         "technical": technical,
         "scenario_meta": scenario_meta,
-        "paper_only": True,
+        "research_only": True,
         "order_submitted": False,
         **extra,
     }
@@ -48,7 +48,7 @@ def _result(decision, reasons, technical, scenario_meta=None, **extra):
 def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
                        option_candidate=None, option_rows=None,
                        market=None, nifty=None, bank=None, market_read=None,
-                       capital=1500.0, deployment_fraction=0.90,
+                       capital=2000.0, deployment_fraction=0.90,
                        open_positions=None, quote_fetched_at=None,
                        exchange_timestamp_verified=False,
                        scenario_count=1000, horizon_bars=12,
@@ -128,7 +128,7 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
     try:
         premium = option_candidate.get("premium")
         lot_size = option_candidate.get("lot_size")
-        risk = validate_paper_entry(
+        risk = validate_fno_entry(
             capital=capital,
             deployment_fraction=deployment_fraction,
             premium=premium,
@@ -138,7 +138,6 @@ def evaluate_fno_setup(*, candles_5m, candles_15m, candles_60m,
             quote_fetched_at=quote_fetched_at,
             exchange_timestamp_verified=combined_exchange_verification,
             now=now,
-            is_paper=True,
         )
         decision = assess_option_candidate(
             technical=technical,

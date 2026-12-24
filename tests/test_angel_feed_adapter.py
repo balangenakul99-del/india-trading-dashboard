@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows
+from backend.angel_feed_adapter import fresh_index_tick, fresh_option_rows, verified_contract_from_master
 
 
 NOW = pd.Timestamp("2026-12-14T11:00:10+05:30").to_pydatetime()
@@ -75,3 +75,44 @@ def test_unverified_index_tick_is_rejected():
     tick["exchange_time_verified"] = False
     with pytest.raises(ValueError, match="fresh exchange time"):
         fresh_index_tick([tick], "NIFTY", now=NOW)
+
+
+
+def test_verified_contract_from_master_converts_tick_size_to_rupees():
+    contract = verified_contract_from_master(
+        _master(), "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW
+    )
+    assert contract["token"] == "123456"
+    assert contract["lot_size"] == 65
+    assert contract["tick_size"] == pytest.approx(0.05)
+    assert contract["source"] == "ANGEL_ONE_MASTER"
+
+
+def test_verified_contract_requires_exact_unique_unexpired_master_row():
+    duplicate = pd.concat([_master(), _master()], ignore_index=True)
+    with pytest.raises(ValueError, match="exactly one"):
+        verified_contract_from_master(duplicate, "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW)
+    expired = _master().assign(expiry="01DEC2026")
+    with pytest.raises(ValueError, match="expiry"):
+        verified_contract_from_master(expired, "NIFTY26DEC25000CE", now=NOW, master_loaded_at=NOW)
+
+
+
+def test_verified_contract_uses_ist_date_for_utc_timestamp():
+    # 20:00 UTC on 31 Dec is already 01:30 IST on 1 Jan.
+    utc_now = pd.Timestamp("2026-12-31T20:00:00Z")
+    expired = _master().assign(expiry="31DEC2026")
+    with pytest.raises(ValueError, match="expiry"):
+        verified_contract_from_master(
+            expired, "NIFTY26DEC25000CE",
+            now=utc_now, master_loaded_at=utc_now,
+        )
+
+
+def test_verified_contract_rejects_stale_master_timestamp():
+    stale_master_time = NOW - pd.Timedelta(hours=25)
+    with pytest.raises(ValueError, match="master is stale"):
+        verified_contract_from_master(
+            _master(), "NIFTY26DEC25000CE",
+            now=NOW, master_loaded_at=stale_master_time,
+        )

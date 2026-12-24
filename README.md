@@ -1,118 +1,106 @@
 # India Trading Desk
 
-A free-to-host Streamlit workspace for Indian-market research, technical analysis, F&O scenario modelling and **paper-only** trade tracking.
+A Streamlit workspace for NSE F&O research, Angel One market data, and the staged development of a real-money execution system.
 
-## Run locally
+## Current live-trading status
 
-Python 3.10+ is recommended.
+**Live order routing is disabled. Do not use this build for real-money trading.**
+
+The live-execution foundation currently includes:
+
+- Read-only Angel One order-book, trade-book, positions and RMS access through the configured Zero IP route.
+- Static IPv6 egress verification before broker order actions.
+- A durable execution ledger with idempotency keys, atomic reservation of the single unresolved-order slot (including CREATED intents), restart recovery that safely abandons an intent proven never to have reached broker submission, an emergency new-entry kill switch and explicit state transitions. Risk-reducing SELL exits, protective stops and cancellation remain available while new BUY entries are locked.
+- One-lot NFO BUY-to-open LIMIT order construction with a ₹1,000–₹2,000 budget ceiling and 90% deployment cap.
+- SELL-to-close only when a fresh broker snapshot confirms a matching long NFO position.
+- Guarded LIMIT-order modification and cancellation.
+- Broker-hosted NFO STOPLOSS_LIMIT SELL order construction for a verified long position, with STOPLOSS-variety cancellation.
+- Broker reconciliation that preserves partial fills, allows a verified risk-reducing exit/protective stop against the filled position, closes the partial-fill lifecycle only after a fresh broker snapshot confirms the position is flat, and never retries uncertain submissions.
+- A fail-closed NSE F&O regular-session calendar for 2026; unsupported years and special sessions are blocked.
+
+The following are still required before live trading can be enabled:
+
+- Connect the Angel One stream research output to a supervised execution worker.
+- Complete the protective-order lifecycle and target/OCO management. A broker-hosted NFO STOPLOSS_LIMIT builder exists, but is not yet wired into the UI or validated against the live account. A stop-loss-limit can remain unfilled if the market gaps through its limit price; it is not a guaranteed exit.
+- Include brokerage, statutory charges, spread and slippage in the risk model.
+- Complete crash/restart recovery and single-worker locking tests.
+- Verify the registered static-IP route, account configuration, contract master and order behaviour against the user's live Angel One account.
+- Complete an end-to-end validation with the user before any live order is enabled.
+
+**No real-money order has been submitted by this application.** The visible F&O workspace is a readiness and market-monitoring interface; it does not expose an order button yet.
+
+## Main workspaces
+
+- **Dashboard** — market overview and research.
+- **F&O Desk** — futures, option-chain analysis, Greeks and strategy payoff.
+- **Live F&O Execution** — Angel One session, live feed, read-only account snapshot and execution-readiness checks.
+- **AI Scenario Lab** — Angel One stream-backed candidate research, scenario analysis and supplementary MegaBull/Yahoo context.
+- **Market Research / Risk Manager** — supporting research and risk context.
+
+The former paper-trading tabs and virtual-order submission controls have been removed from the visible product. Legacy paper-trading modules and historical records remain in the repository for audit and rollback; they are not the target execution path.
+
+## Data sources
+
+- **Angel One SmartAPI** — authenticated market data and read-only account snapshots. Live order actions are behind the disabled execution gate.
+- **Yahoo Finance** — supplementary historical candles and market context; not an authoritative option-premium feed.
+- **MegaBull** — optional supplementary option-data research; it is not connected to live order execution.
+
+Data freshness, exchange timestamps, contract-master provenance and broker account state must be checked before a live order can be considered.
+
+## Local setup
+
+Python 3.11+ is recommended.
 
 ```bash
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Free deployment
+Keep credentials in Streamlit secrets or an approved local secret store. Never commit API keys, JWTs, TOTP seeds, proxy tokens or broker credentials.
 
-1. Open https://share.streamlit.io/ and sign in with GitHub.
-2. Select this repository, branch `main`, and main file `app.py`.
-3. Deploy. GitHub pushes trigger Streamlit Community Cloud redeployment.
+Typical secret names used by the app include:
 
-Streamlit Community Cloud is free but not always-on: apps can hibernate after 12 hours without traffic. A visitor can wake the app. The app also cannot run its page refresh loops while nobody has it open. See the [official app-management and hibernation documentation](https://docs.streamlit.io/deploy/streamlit-community-cloud/manage-your-app).
+- `ANGEL_API_KEY`
+- `ANGEL_CLIENT_CODE`
+- `ANGEL_MPIN`
+- `ANGEL_TOTP_SECRET`
+- `ZEROIP_PROXY_TOKEN`
+- `ZEROIP_IPV6`
 
-## Interface
+Optional broker request-header overrides:
 
-The app now opens directly into one compact **Automatic F&O** workspace. The old Dashboard, Scanner, Scenario Lab, calculators and research pages remain in the repository as legacy/reference code but are not exposed in the main interface.
+- `ANGEL_CLIENT_LOCAL_IP`
+- `ANGEL_MAC_ADDRESS`
 
-The visible workspace contains:
-- Angel One read-only market-data login.
-- Searchable NIFTY and BANKNIFTY index-option contracts from the current broker instrument master.
-- One selected contract, with its expiry, strike and broker lot size.
-- Market-feed start/stop and exchange-tick freshness display.
-- Automatic paper-mode start/pause.
-- Paper balance, realised P&L, daily P&L, open position and trade history.
+If these optional values are not supplied, the local runtime attempts to discover a local IP and stable hardware MAC. A host that cannot provide a stable MAC must be configured explicitly; the app fails closed.
 
-Strategy calculations, option selection, risk checks, paper ledger and account summaries live in `backend/auto_fno.py`. `fno_auto.py` is the thin presentation layer. The backend owns the ₹1,500 capital ceiling, 90% deployment cap, one-position limit, one-lot entry, 0.5% per-trade risk default and 2% daily loss stop; these are not editable in the interface.
+## Safety principles
 
-## Data sources and freshness
+- No live routing by default.
+- No automatic retry after an uncertain broker submission.
+- An unknown order outcome must be reconciled against Angel One before another order is considered.
+- BUY entries are limited to one verified lot and the configured budget.
+- SELL orders must close an existing long NFO position; naked sells and overselling are blocked.
+- Pending NFO orders or existing NFO positions block new entries.
+- Static IPv6 egress must match the configured Angel One public-IP header.
+- Account snapshots must be timezone-aware and fresh.
+- The emergency kill switch blocks new entries and modifications. Explicit cancellation remains available as a risk-reducing action.
+- New entries stop at 15:15 IST; risk-reducing exits remain available during the verified regular session.
+- Unsupported exchange-calendar years and special sessions fail closed.
 
-### Yahoo Finance
+This software is not financial advice. F&O trading involves substantial risk and losses can exceed the amount expected from a simple premium-only estimate. Review broker charges, taxes, liquidity, slippage and regulatory requirements before enabling any live execution.
 
-Yahoo Finance / yfinance provides index and NSE-symbol reference prices and historical intraday candles. The app caches most intraday candles for 20 seconds. Refreshing a screen every 15 seconds does not mean Yahoo publishes a new price every 15 seconds. Data may be delayed, incomplete, rate-limited or unavailable. It is not an exchange-grade streaming or execution feed.
 
-### MegaBull
+### Local execution audit ledger (read-only at this stage)
 
-The AI Scenario Lab and Dashboard can use the user's MegaBull API key from Streamlit Secrets:
+When the Streamlit app is running directly on Windows, the F&O workspace can
+optionally reconcile Angel One order book, trade book, positions and RMS data
+into `%LOCALAPPDATA%\\IndiaTradingDesk\\accounts\\<account-hash>\\execution.sqlite3`. The UI requires
+explicit consent before saving these snapshots. The storage helper refuses
+Linux/hosted runtimes and does not use ephemeral Streamlit Cloud storage. Each Angel One client account gets a separate database under a one-way hashed account scope; the raw client code is not used in the folder name.
 
-```toml
-MEGABULL_API_KEY = "your_key"
-```
-
-The app reads this secret at runtime and does not print it. MegaBull's LTP endpoint returns a price but no exchange-feed timestamp; the app therefore labels the displayed time as the local API fetch time. These are REST snapshots, not verified zero-delay ticks or a WebSocket feed.
-
-The Scenario Lab uses MegaBull instrument tokens and LTP snapshots to compare option contracts. It simulates option values with Black–Scholes and constant IV. It does not model the full IV surface, bid/ask spread, depth, queue position, slippage or guaranteed fills. A suggested limit derived from LTP is not an ask price.
-
-### Run the local Angel One feed test (Windows)
-
-1. Download/clone this repository to your Windows PC and ensure Python 3.10+ is installed.
-2. Open the repository folder in File Explorer.
-3. Open `tools` and double-click `run_angel_feed_test.bat`.
-4. Enter your SmartAPI API key, Angel One client code, PIN and TOTP setup secret when prompted. Secret fields are hidden while typing. Do not paste these values into chat or commit them to GitHub.
-5. The test subscribes to the NSE NIFTY 50 index token by default and runs for up to 45 seconds. Run it during NSE market hours to expect live ticks.
-
-The tester installs dependencies from `requirements-angel-test.txt`, keeps credentials and session tokens in memory, and does not write them to disk. It only logs connection status, instrument token, LTP, exchange timestamp and local receive time. It contains no order-placement, modify, cancel or GTT calls. A successful login with no ticks is an incomplete feed test, not a pass. If you have a different instrument token, enter it when prompted; the initial tester uses NSE cash-market exchange type 1.
-
-### Angel One SmartAPI WebSocket 2.0
-
-The backend now includes `backend/angel_websocket.py`, a read-only WebSocket 2.0 protocol adapter. It validates subscription requests and parses documented LTP, QUOTE and SNAP_QUOTE binary packets, preserving Angel One's exchange timestamp separately from local receive time. FULL/SNAP_QUOTE data can include OI and best-five market depth.
-
-The compact Automatic F&O workspace uses the adapter to subscribe to the selected index and option contract. The stream is session-scoped, has no automatic reconnect, and is not an unattended worker. Streamlit Community Cloud should not be treated as an always-on socket host. The stream has a 1,000 token/mode subscription quota per session. Never log or commit API keys, client codes, JWT tokens, feed tokens, MPINs or TOTPs.
-
-Angel One SmartAPI forum guidance dated 7 October 2026 states that the broker applies registered static-IP requirements across SmartAPI app types, including data-only access, even though the NSE framework mandates static IP for API order placement. A changing mobile-data IP may therefore prevent even read-only API access. Confirm the current requirement in the account-specific SmartAPI dashboard. The current project is read-only and does not call order, GTT, modify or cancel endpoints.
-
-### Remembered Angel One connection
-
-- On Windows, the app can save the API key, client code, MPIN and TOTP setup secret in the native Windows Credential Manager through Python `keyring`; it does not write them to a plain-text file or SQLite.
-- On a fresh local app session, it generates a current TOTP locally and requests a fresh Angel One login session. JWT and feed tokens remain in Streamlit session memory and are never stored in the credential vault.
-- To link once, enter the API key, client code, MPIN and authenticator Base32 setup secret, then select **Remember securely on this Windows PC**. A rotating six-digit TOTP by itself cannot be remembered for future logins.
-- On Streamlit Community Cloud, the app cannot access the user's Windows Credential Manager or write to deployment Secrets. For automatic reconnect there, configure `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_MPIN` and `ANGEL_TOTP_SECRET` in the app's Settings → Secrets. This is deployment-level secret storage, not per-user vault storage; do not use a shared public deployment for personal broker credentials.
-- Use **Forget linked credentials** to remove the local vault record. If no native OS vault is available, remembering is refused rather than falling back to plaintext storage.
-
-## Real-money trading status
-
-A separate live-mode status panel is present, but **live broker order routing remains locked**. This build intentionally has no place-order, modify-order, cancel-order or GTT calls. Live execution must not be enabled until verified exchange-time strategy bars, official NSE session/holiday checks, broker positions and pending-order reconciliation, durable order/fill storage, exclusive worker locking, crash recovery, independent kill switch, idempotent order handling, margin checks and validated risk controls are complete. The current strategy also has not passed end-to-end paper validation. The existing automatic engine remains paper-only.
-
-## Angel One SmartAPI
-
-The app connects to Angel One for read-only login, instrument-master lookup, WebSocket index/option ticks and FULL option quotes used to monitor simulated positions. It does not call place-order, modify-order, cancel-order or GTT endpoints. Session tokens remain in Streamlit session memory. Do not put MPIN, TOTP, JWT or feed tokens in GitHub or chat.
-
-## Paper-trading safety
-
-- The project is **paper-only**. Do not add live broker order endpoints.
-- Automatic mode is simulated paper trading only. No broker order endpoint is called.
-- New automatic entries are currently blocked because Yahoo historical candles are not verified exchange-time signal bars and the app does not independently verify NSE holiday/special-session status.
-- The backend can continue monitoring an existing simulated option position only when a fresh Angel One option quote is available.
-- Whole option lots must fit the ₹1,500 account and configured risk policy. Some index-option contracts may be unaffordable at this capital level; the engine must skip them rather than reduce safety checks.
-- Costs, taxes and slippage may make real-world amounts higher.
-- Simulated probabilities and projected paths are model outputs, not calibrated guarantees or investment advice.
-
-## Persistence and uptime
-
-Streamlit session state and the local SQLite paper ledger (`fno_paper.sqlite3`) may be reset when Community Cloud restarts or redeploys the app. The ledger is stored by `backend/auto_fno.py`; it is durable on a persistent local disk but not guaranteed durable on Streamlit Community Cloud. Export CSV ledgers regularly. The app's auto-refresh features work only while the relevant workspace is open; they do not run in the background after the browser closes or the app hibernates.
-
-## Limitations
-
-- The scanner is a user watchlist, not a full-market NSE scan.
-- Tracked-sector breadth is a small Yahoo sector-index proxy, not official NSE advances/declines.
-- RSS headline classification uses keyword themes and does not prove causation or measure trader sentiment.
-- The Time Machine uses a simple long-only opening-range breakout rule. Bootstrap resampling does not create new independent market observations.
-- Technical analysis is rule-based OHLCV analysis, not visual chart recognition.
-- The option scenario model assumes constant IV and simplified pricing; it does not include a full volatility surface or order-book/liquidity model.
-- Stop/target exits in the generic Paper Trader are simulated at an observed candle close, not guaranteed stop-market fills.
-- Auto-refresh is not background execution. No page refresh loop runs when the app is closed or sleeping.
-
-This project is for research and education, not investment advice. Verify contract specifications, prices, lot sizes, expiry, liquidity, costs and exchange rules independently.
+The SQLite file contains financial account observations and is not application-
+encrypted. Keep it inside the Windows user profile, protect the Windows account,
+and do not upload or sync the database. No broker credentials or session tokens
+are written to this database. This feature is read-only: it does not place,
+modify or cancel orders, and it does not unlock live routing.

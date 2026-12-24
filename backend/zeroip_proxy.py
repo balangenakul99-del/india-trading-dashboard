@@ -1,8 +1,8 @@
-"""Order-only HTTPS CONNECT transport for Snipy Zero IP.
+"""Allowlisted Angel One HTTPS CONNECT transport for Snipy Zero IP.
 
-This module is transport plumbing only. It does not authenticate to Angel One,
-construct broker orders, or enable live trading. Proxy credentials are used
-only as CONNECT headers and are never attached to the Angel One request.
+The transport exposes one login POST, read-only account GETs, and separately
+allowlisted order actions. Proxy credentials are used only as CONNECT headers
+and are never attached to the Angel One request.
 """
 from __future__ import annotations
 
@@ -17,7 +17,14 @@ from urllib3.util import Timeout
 
 
 ANGEL_V2_ORIGIN = "https://apiconnect-v2.angelone.in"
+ANGEL_LOGIN_PATH = "/rest/auth/angelbroking/user/v1/loginByPassword"
 ZERO_IP_PROXY = "https://zeroip.snipy.in:8443"
+ALLOWED_ACCOUNT_READ_PATHS = frozenset({
+    "/rest/secure/angelbroking/order/v1/getOrderBook",
+    "/rest/secure/angelbroking/order/v1/getTradeBook",
+    "/rest/secure/angelbroking/order/v1/getPosition",
+    "/rest/secure/angelbroking/user/v1/getRMS",
+})
 ALLOWED_ORDER_PATHS = frozenset({
     "/rest/secure/angelbroking/order/v1/placeOrder",
     "/rest/secure/angelbroking/order/v1/modifyOrder",
@@ -74,11 +81,10 @@ class ZeroIPConfig:
 
 
 class ZeroIPOrderTransport:
-    """Send only approved Angel One order POSTs through the Zero IP tunnel.
+    """Send only exact allowlisted Angel One requests through the Zero IP tunnel.
 
-    No retry is attempted. A timeout or connection loss after a POST is an
-    ambiguous submission and must be reconciled against Angel One's order book
-    before any new order is considered.
+    Authentication and order POSTs are never retried. An ambiguous order POST
+    must be reconciled against Angel One's order book before any new order.
     """
 
     def __init__(self, config: ZeroIPConfig, *, proxy_manager=None):
@@ -138,6 +144,30 @@ class ZeroIPOrderTransport:
         expected = ipaddress.ip_address(self.config.ipv6_address)
         return {"observed_ipv6": str(parsed), "matches_configured": parsed == expected}
 
+    def post_authentication(self, payload: Mapping, angel_headers: Mapping):
+        """POST only Angel One's password/TOTP login endpoint through Zero IP."""
+        if not isinstance(payload, Mapping):
+            raise TypeError("Angel One login payload must be a mapping.")
+        if not isinstance(angel_headers, Mapping) or not angel_headers:
+            raise ValueError("Angel One login headers are required.")
+        headers = dict(angel_headers)
+        forbidden = {"proxy-authorization", "x-snipy-proxy-ipv6"}
+        if forbidden.intersection(str(key).lower() for key in headers):
+            raise ValueError("Proxy credentials must not be supplied as origin headers.")
+        headers["Content-Type"] = "application/json"
+        import json
+        body = json.dumps(dict(payload), separators=(",", ":"), allow_nan=False).encode("utf-8")
+        return self._pool.request(
+            "POST",
+            ANGEL_V2_ORIGIN + ANGEL_LOGIN_PATH,
+            body=body,
+            headers=headers,
+            timeout=Timeout(connect=self.config.connect_timeout,
+                            read=self.config.read_timeout),
+            retries=False,
+            redirect=False,
+        )
+
     def post_order(self, path: str, payload: Mapping, angel_headers: Mapping):
         """POST an Angel One order endpoint through Zero IP, without retries."""
         if path not in ALLOWED_ORDER_PATHS:
@@ -160,6 +190,28 @@ class ZeroIPOrderTransport:
             "POST",
             ANGEL_V2_ORIGIN + path,
             body=body,
+            headers=headers,
+            timeout=Timeout(connect=self.config.connect_timeout,
+                            read=self.config.read_timeout),
+            retries=False,
+            redirect=False,
+        )
+
+
+    def get_account_data(self, path: str, angel_headers: Mapping):
+        """GET one allowlisted broker reconciliation endpoint; never retries."""
+        if path not in ALLOWED_ACCOUNT_READ_PATHS:
+            raise ValueError("Only allowlisted Angel One account-read paths are permitted.")
+        if not isinstance(angel_headers, Mapping) or not angel_headers:
+            raise ValueError("Angel One request headers are required.")
+        headers = dict(angel_headers)
+        forbidden = {"proxy-authorization", "x-snipy-proxy-ipv6"}
+        if forbidden.intersection(str(key).lower() for key in headers):
+            raise ValueError("Proxy credentials must not be supplied as origin headers.")
+        headers["Content-Type"] = "application/json"
+        return self._pool.request(
+            "GET",
+            ANGEL_V2_ORIGIN + path,
             headers=headers,
             timeout=Timeout(connect=self.config.connect_timeout,
                             read=self.config.read_timeout),

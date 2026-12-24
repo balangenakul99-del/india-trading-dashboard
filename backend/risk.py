@@ -1,10 +1,10 @@
-"""Fail-closed risk policy for paper-only long index-option trades."""
+"""Fail-closed risk policy for long index-option entries."""
 from datetime import datetime, time
 from math import isfinite
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
-DEFAULT_CAPITAL = 1500.0
+DEFAULT_CAPITAL = 2000.0
 MAX_DEPLOYMENT_FRACTION = 0.90
 MAX_OPEN_POSITIONS = 1
 MAX_LOTS_PER_ENTRY = 1
@@ -28,26 +28,23 @@ def _positive_integer(value, label):
     return int(number)
 
 
-def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
+def validate_fno_entry(*, capital=DEFAULT_CAPITAL,
                          deployment_fraction=MAX_DEPLOYMENT_FRACTION,
                          premium=None, lot_size=None, lots=1,
                          open_positions=None, quote_fetched_at=None,
-                         exchange_timestamp_verified=False, now=None,
-                         is_paper=True):
-    """Validate an entry; never places an order. Missing evidence blocks entry.
+                         exchange_timestamp_verified=False, now=None):
+    """Validate a long-option research entry. This is not order authorization.
 
     Local API fetch time is not proof of exchange freshness. The caller must
     independently verify an exchange timestamp before automated execution.
     """
     reasons = []
     try:
-        cap = _number(capital, "Simulation capital")
+        cap = _number(capital, "Capital")
         deploy = _number(deployment_fraction, "Deployment fraction")
     except ValueError as exc:
         cap, deploy = 0.0, 0.0
         reasons.append(str(exc))
-    if not is_paper:
-        reasons.append("Only paper trading is permitted.")
     if cap <= 0 or cap > DEFAULT_CAPITAL + 1e-9:
         reasons.append(f"Capital must be positive and cannot exceed ₹{DEFAULT_CAPITAL:.0f}.")
     if not 0 < deploy <= MAX_DEPLOYMENT_FRACTION:
@@ -73,7 +70,7 @@ def validate_paper_entry(*, capital=DEFAULT_CAPITAL,
         if positions < 0:
             raise ValueError
         if positions >= MAX_OPEN_POSITIONS:
-            reasons.append("An open paper position already exists; no additional position is allowed.")
+            reasons.append("An open NFO position already exists; no additional position is allowed.")
     except (ValueError, TypeError, OverflowError):
         reasons.append("Open-position count is invalid.")
     if not exchange_timestamp_verified:

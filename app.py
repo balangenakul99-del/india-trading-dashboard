@@ -24,7 +24,7 @@ st.set_page_config(page_title="India Trading Desk", page_icon="📈", layout="wi
 apply_theme()
 
 st.title("🇮🇳 India Trading Desk")
-st.caption("Automatic F&O • searchable index options • backend-managed paper trading")
+st.caption("Live F&O workspace • searchable index options • Angel One execution readiness")
 
 INDEXES = {"NIFTY 50": "^NSEI", "BANK NIFTY": "^NSEBANK", "SENSEX": "^BSESN"}
 
@@ -249,7 +249,7 @@ def page_dashboard():
         )
 
     st.divider()
-    st.caption("PAPER MODE ONLY • No live order placement • Verify prices independently before making any financial decision.")
+    st.caption("Market research only • No order placement from this market overview.")
 
 @st.fragment(run_every="60s")
 def page_scanner():
@@ -338,7 +338,7 @@ def page_risk():
     st.write(f"Planned loss at stop (before costs/slippage): **{money(qty * per_share)}**")
     st.metric("Capital utilisation", f"{(qty * entry / capital * 100):.1f}%" if capital > 0 else "—")
     st.metric("Within capital budget", "YES" if qty * entry <= capital else "NO")
-    st.caption("Default capital is ₹1,500 as a paper-planning example. This is a cash-share calculator, not an F&O lot calculator. It excludes brokerage, taxes, slippage, lot sizes and portfolio correlation.")
+    st.caption("Default capital is ₹1,500 as a planning example. This is a cash-share calculator, not an F&O lot calculator. It excludes brokerage, taxes, slippage, lot sizes and portfolio correlation.")
 
 def backtest_orb(df, minutes=15):
     if df.empty:
@@ -414,71 +414,6 @@ def page_time_machine():
         st.caption("Bootstrap resamples the observed trades with replacement; it does not create independent market sessions or prove future performance. Yahoo intraday history is limited and data quality may vary.")
         st.download_button("Download trade results CSV", trades.to_csv(index=False), "time_machine_trades.csv", "text/csv")
 
-def page_paper():
-    st.subheader("Paper trader · live mark-to-market")
-    st.caption("Paper-only journal. Open positions are re-marked every 15 seconds from the latest available Yahoo candle. Stop/target exits are simulated at the observed candle close; this is not a guaranteed fill. Session records may be lost when the app restarts.")
-    if "paper_trades" not in st.session_state:
-        st.session_state.paper_trades = []
-    with st.form("paper_form"):
-        symbol = st.text_input("Symbol", "RELIANCE").upper()
-        entry = st.number_input("Entry (₹)", min_value=0.01, value=1000.0)
-        stop = st.number_input("Stop (₹)", min_value=0.0, value=990.0)
-        target = st.number_input("Target (₹)", min_value=0.0, value=1020.0)
-        qty = st.number_input("Quantity", min_value=1, value=1, step=1)
-        submitted = st.form_submit_button("Add paper trade")
-    if submitted:
-        if not stop < entry < target:
-            st.error("For a long trade, require stop < entry < target.")
-        else:
-            st.session_state.paper_trades.append({"Symbol": symbol, "Entry": entry, "Stop": stop,
-                "Target": target, "Qty": int(qty), "Status": "OPEN", "Exit": None,
-                "Mark": entry, "Exit reason": "", "Opened at": datetime.now(IST).isoformat(),
-                "Closed at": ""})
-            st.success("Paper trade added.")
-    render_paper_trade_book()
-
-@st.fragment(run_every="15s")
-def render_paper_trade_book():
-    if st.session_state.paper_trades:
-        for i, trade in enumerate(st.session_state.paper_trades):
-            with st.expander(f"{trade['Symbol']} — {trade['Status']}"):
-                st.write(trade)
-                if trade["Status"] == "OPEN":
-                    d = load_data(trade["Symbol"], "1d", "1m")
-                    quote = float(d.Close.iloc[-1]) if not d.empty else None
-                    if quote is not None:
-                        trade["Mark"] = quote
-                        pnl = (quote - float(trade["Entry"])) * int(trade["Qty"])
-                        st.metric("Latest available price", f"₹{quote:.2f}", f"{pnl:+,.2f} unrealised P/L")
-                        # Close only on an observed candle close crossing the level.
-                        # If a candle gaps beyond a level, the observed close is used.
-                        opened_at = pd.to_datetime(trade.get("Opened at"), errors="coerce")
-                        candle_is_newer_than_entry = pd.notna(opened_at) and d.index[-1] > opened_at
-                        reason = ""
-                        if candle_is_newer_than_entry:
-                            reason = "Stop triggered on observed close" if quote <= float(trade["Stop"]) else (
-                                "Target triggered on observed close" if quote >= float(trade["Target"]) else "")
-                        if reason:
-                            trade["Status"] = "CLOSED"
-                            trade["Exit"] = quote
-                            trade["Exit reason"] = reason
-                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
-                            st.warning(f"Paper exit recorded: {reason} at ₹{quote:.2f}.")
-                        elif not candle_is_newer_than_entry:
-                            st.caption("Waiting for a price candle newer than this paper entry before automatic stop/target checks.")
-                        else:
-                            st.caption(f"Latest candle: {d.index[-1].strftime('%d %b %I:%M %p IST')}")
-                    if trade["Status"] == "OPEN" and st.button("Close at latest available price", key=f"close_{i}"):
-                        if quote is not None:
-                            trade["Status"] = "CLOSED"
-                            trade["Exit"] = quote
-                            trade["Exit reason"] = "Manual paper close"
-                            trade["Closed at"] = d.index[-1].strftime("%d-%b-%Y %H:%M:%S IST")
-                            st.rerun()
-        st.download_button("Download paper journal CSV",
-            pd.DataFrame(st.session_state.paper_trades).to_csv(index=False),
-            "paper_journal.csv", "text/csv")
-    
 @st.fragment(run_every="15s")
 def page_alerts():
     st.subheader("Live price alert monitor · auto-refresh")
@@ -713,7 +648,7 @@ def research_headline_theme(title):
 def page_research():
     st.subheader("Market Behaviour & Reaction Centre")
     st.caption("The aim is to explain price action and participation—not just list headlines. Intraday indicators refresh every minute while this page is open; RSS headlines are cached for two minutes.")
-    st.warning("Research and paper-trading context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
+    st.warning("Research context only. Yahoo data may be delayed, incomplete or rate-limited. Sentiment below is inferred from observable price/sector proxies; it is not a measurement of individual traders' thoughts or verified institutional positioning.")
 
     symbol = st.text_input("Stock / index news focus", "NIFTY 50", key="research_symbol").strip().upper()
     refresh_col, info_col = st.columns([1, 3])
@@ -958,30 +893,31 @@ def render_angel_stream_status():
         st.warning(f"Angel One stream: {status} · {snapshot['status_detail']}")
     else:
         st.info(f"Angel One stream: {status} · {snapshot['status_detail']}")
-    ticks = snapshot["ticks"]
+    # Keep this status panel focused on the two index instruments. Option ticks
+    # are shown in the option-chain table and must not flood this compact panel.
+    labels = {"99926000": "NIFTY 50", "99926009": "BANK NIFTY"}
+    ticks = [
+        tick for tick in snapshot["ticks"]
+        if int(tick.get("exchange_type", 0)) == 1
+        and str(tick.get("instrument_token", "")) in labels
+    ]
     if not ticks:
-        st.caption("Waiting for the first exchange tick. A successful socket connection alone is not a live quote.")
+        st.caption("Waiting for the first NIFTY / BANK NIFTY exchange tick. A connected socket alone is not a live quote.")
         return
     now = datetime.now(IST)
-    labels = {"99926000": "NIFTY 50", "99926009": "BANK NIFTY"}
-    columns = st.columns(max(1, len(ticks)))
-    for col, tick in zip(columns, ticks):
+    rows = []
+    for tick in ticks:
         freshness, age = classify_tick_freshness(tick, now=now)
-        label = labels.get(str(tick["instrument_token"]), str(tick["instrument_token"]))
-        with col:
-            col.metric(label, f"₹{float(tick['ltp']):,.2f}")
-            age_text = f"{age:.1f}s old" if age is not None else "timestamp invalid"
-            if freshness == "FRESH":
-                col.caption(f"FRESH · exchange tick {age_text}")
-            elif freshness == "STALE":
-                col.warning(f"STALE · rejected · {age_text}")
-            elif freshness == "FUTURE":
-                col.warning(f"FUTURE timestamp · rejected · {age_text}")
-            else:
-                col.error("Invalid exchange timestamp · rejected")
-            col.caption(f"Exchange time: {tick.get('exchange_timestamp', '—')}")
-    if not any(classify_tick_freshness(tick, now=now)[0] == "FRESH" for tick in ticks):
-        st.error("No fresh exchange-timestamped prices are available. The trading engine must not use these ticks.")
+        rows.append({
+            "Index": labels[str(tick["instrument_token"])],
+            "LTP (₹)": float(tick["ltp"]),
+            "Freshness": freshness,
+            "Age": f"{age:.1f}s" if age is not None else "Invalid timestamp",
+            "Exchange time (IST)": tick.get("exchange_timestamp", "—"),
+        })
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    if not any(row["Freshness"] == "FRESH" for row in rows):
+        st.error("No fresh exchange-timestamped index prices are available. The trading engine must not use these ticks.")
 
 def render_angel_stream_controls(api_key, client_code, jwt, feed_token):
     st.markdown("#### Angel One live WebSocket · primary index feed")
@@ -1014,7 +950,7 @@ def render_angel_stream_controls(api_key, client_code, jwt, feed_token):
 
 def page_angel_live():
     st.markdown("#### Angel One SmartAPI — read-only connection")
-    st.info("This connector calls only login and market-data endpoints. It contains no place-order, modify-order or cancel-order function. Paper trades remain simulated.")
+    st.info("This connector is read-only market data. Real-money order execution is being built separately and remains locked.")
     saved_api = ""
     try:
         saved_api = st.secrets.get("ANGEL_API_KEY", "")
@@ -1028,7 +964,13 @@ def page_angel_live():
             if stream_manager is not None:
                 stream_manager.stop()
                 st.session_state.pop("angel_stream_manager", None)
-            for key in ["angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time"]:
+            for key in [
+                "angel_jwt", "angel_feed", "angel_client", "angel_api", "angel_login_time",
+                "angel_account_snapshot", "zeroip_egress_verified", "live_candidate_proposal",
+                "angel_stream_scenario_result", "angel_master_loaded_at", "angel_master_df",
+                "angel_stream_option_tokens", "angel_last_chain", "angel_last_chain_raw",
+                "angel_greeks", "angel_pcr", "angel_oi",
+            ]:
                 st.session_state.pop(key, None)
             st.rerun()
     else:
@@ -1107,6 +1049,11 @@ def page_angel_live():
             expiry_values = sorted(subset["expiry_dt"].dropna().dt.date.unique().tolist())
             if expiry_values:
                 expiry = st.selectbox("Expiry", expiry_values, key="angel_chain_expiry")
+                current_chain_scope = (str(underlying), expiry.isoformat())
+                if st.session_state.get("angel_last_chain_scope") != current_chain_scope:
+                    st.session_state.pop("angel_last_chain", None)
+                    st.session_state.pop("angel_last_chain_raw", None)
+                    st.session_state.pop("angel_last_chain_scope", None)
                 expiry_contracts = subset[subset["expiry_dt"].dt.date == expiry].copy()
                 strikes = sorted(expiry_contracts["strike_num"].dropna().unique().tolist())
                 if strikes:
@@ -1146,7 +1093,7 @@ def page_angel_live():
                             st.markdown("##### NFO WebSocket prices")
                             st.dataframe(pd.DataFrame(tick_rows), use_container_width=True, hide_index=True)
                             if not any(row["Freshness"] == "FRESH" for row in tick_rows):
-                                st.warning("No fresh option ticks. Do not use these prices for a paper entry.")
+                                st.warning("No fresh option ticks. Do not use these prices for a live entry.")
                         elif selected_tokens:
                             st.info("Waiting for the first option tick. The subscription may take a few seconds.")
                     if st.button("Fetch live option-chain snapshot", key="angel_fetch_chain"):
@@ -1166,59 +1113,43 @@ def page_angel_live():
                                 })
                                 st.session_state["angel_last_chain"] = display
                                 st.session_state["angel_last_chain_raw"] = joined
-                                # Refresh marks for open paper positions linked to a contract token.
-                                if "fno_paper" in st.session_state:
-                                    latest_by_token = {str(row.get("Token")): float(row.get("LTP") or 0) for _, row in display.iterrows()}
-                                    for position in st.session_state["fno_paper"]:
-                                        token = str(position.get("Token", ""))
-                                        if token in latest_by_token and latest_by_token[token] > 0:
-                                            position["Mark"] = latest_by_token[token]
-                                            sign = 1 if position.get("Side") == "BUY" else -1
-                                            position["Unrealised P&L"] = (position["Mark"] - position["Entry"]) * int(position["Lot size"]) * int(position["Lots"]) * sign
+                                st.session_state["angel_last_chain_scope"] = current_chain_scope
                         except Exception as exc:
                             st.error(f"Option-chain snapshot failed: {exc}")
                     if "angel_last_chain" in st.session_state:
                         display = st.session_state["angel_last_chain"]
                         st.dataframe(display.sort_values(["Strike","Type"]), use_container_width=True, hide_index=True)
-                        ce_oi = pd.to_numeric(display.loc[display["Type"]=="CE","OI"], errors="coerce").fillna(0).sum()
-                        pe_oi = pd.to_numeric(display.loc[display["Type"]=="PE","OI"], errors="coerce").fillna(0).sum()
-                        pcr = pe_oi / ce_oi if ce_oi else float("nan")
-                        m1,m2,m3 = st.columns(3)
-                        m1.metric("Displayed Call OI", f"{ce_oi:,.0f}")
-                        m2.metric("Displayed Put OI", f"{pe_oi:,.0f}")
-                        m3.metric("Displayed-range PCR", f"{pcr:.3f}" if math.isfinite(pcr) else "—")
-                        st.download_button("Download live snapshot CSV", display.to_csv(index=False), "angelone_option_chain_snapshot.csv", "text/csv")
                         ce_rows = display[display["Type"] == "CE"].copy()
                         pe_rows = display[display["Type"] == "PE"].copy()
-                        if not ce_rows.empty and not pe_rows.empty:
-                            call_wall = ce_rows.loc[pd.to_numeric(ce_rows["OI"], errors="coerce").fillna(0).idxmax()]
-                            put_wall = pe_rows.loc[pd.to_numeric(pe_rows["OI"], errors="coerce").fillna(0).idxmax()]
+                        ce_values = pd.to_numeric(ce_rows["OI"], errors="coerce").dropna()
+                        pe_values = pd.to_numeric(pe_rows["OI"], errors="coerce").dropna()
+                        ce_oi = float(ce_values.sum()) if not ce_values.empty else float("nan")
+                        pe_oi = float(pe_values.sum()) if not pe_values.empty else float("nan")
+                        pcr = pe_oi / ce_oi if math.isfinite(ce_oi) and ce_oi > 0 and math.isfinite(pe_oi) else float("nan")
+                        strike_values = pd.to_numeric(display["Strike"], errors="coerce").dropna()
+                        strike_scope = (
+                            f"{strike_values.min():,.2f}–{strike_values.max():,.2f}"
+                            if not strike_values.empty else "unavailable"
+                        )
+                        m1,m2,m3 = st.columns(3)
+                        m1.metric("Selected-range Call OI", f"{ce_oi:,.0f}" if math.isfinite(ce_oi) else "Unavailable")
+                        m2.metric("Selected-range Put OI", f"{pe_oi:,.0f}" if math.isfinite(pe_oi) else "Unavailable")
+                        m3.metric("Selected-range PCR · not market-wide", f"{pcr:.3f}" if math.isfinite(pcr) else "Unavailable")
+                        st.caption(
+                            f"Scope: {underlying} · expiry {expiry} · strikes {strike_scope} · "
+                            f"{len(ce_values)} CE and {len(pe_values)} PE contracts with valid OI. "
+                            "Missing OI is excluded, not treated as zero. This is a selected-strike REST snapshot, not NSE-wide PCR."
+                        )
+                        st.download_button("Download live snapshot CSV", display.to_csv(index=False), "angelone_option_chain_snapshot.csv", "text/csv")
+                        if not ce_values.empty and not pe_values.empty:
+                            call_idx = ce_values.idxmax()
+                            put_idx = pe_values.idxmax()
+                            call_wall = ce_rows.loc[call_idx]
+                            put_wall = pe_rows.loc[put_idx]
                             sr1, sr2 = st.columns(2)
-                            sr1.metric("Highest displayed Call OI strike", f"{float(call_wall['Strike']):,.2f}")
-                            sr2.metric("Highest displayed Put OI strike", f"{float(put_wall['Strike']):,.2f}")
-                            st.caption("These are OI concentration reference points within the displayed strikes only, not guaranteed resistance/support levels.")
-                        st.markdown("##### Create a paper trade from this snapshot")
-                        tradable = display[pd.to_numeric(display["LTP"], errors="coerce").fillna(0) > 0].copy()
-                        if not tradable.empty:
-                            with st.form("angel_live_paper_form"):
-                                chosen_symbol = st.selectbox("Contract", tradable["Trading symbol"].astype(str).tolist())
-                                paper_side_live = st.selectbox("Paper side", ["BUY", "SELL"])
-                                paper_lots_live = st.number_input("Lots", min_value=1, max_value=100, value=1, key="angel_paper_lots")
-                                submit_live_paper = st.form_submit_button("Add to F&O paper book")
-                            if submit_live_paper:
-                                chosen_row = tradable[tradable["Trading symbol"].astype(str) == chosen_symbol].iloc[0]
-                                entry_px = float(chosen_row["LTP"])
-                                lot_sz = int(float(chosen_row["Lot size"]))
-                                st.session_state.setdefault("fno_paper", []).append({
-                                    "Symbol": underlying, "Instrument": str(chosen_row["Type"]),
-                                    "Side": paper_side_live, "Strike": float(chosen_row["Strike"]),
-                                    "Expiry": expiry.strftime("%d-%b-%Y"), "Entry": entry_px,
-                                    "Mark": entry_px, "Lot size": lot_sz, "Lots": int(paper_lots_live),
-                                    "Token": str(chosen_row["Token"]), "Trading symbol": chosen_symbol,
-                                    "Unrealised P&L": 0.0,
-                                })
-                                st.success("Paper position added using the displayed Angel One snapshot price.")
-                        st.caption("Snapshot assembled from the daily instrument master plus Angel One FULL quote requests. PCR above covers only the selected strikes. Refresh quotes to update linked paper-position marks; this is not a continuous WebSocket stream.")
+                            sr1.metric("Highest selected Call OI strike", f"{float(call_wall['Strike']):,.2f}")
+                            sr2.metric("Highest selected Put OI strike", f"{float(put_wall['Strike']):,.2f}")
+                            st.caption("OI concentration reference points inside this selected expiry/strike range only; they are not guaranteed support or resistance.")
                     st.markdown("##### Angel One IV and Greeks")
                     greek_expiry = expiry.strftime("%d%b%Y").upper()
                     if st.button("Fetch broker IV & Greeks", key="angel_fetch_greeks"):
@@ -1271,13 +1202,13 @@ def page_fno():
     render_yahoo_live_quotes()
     st.caption("Yahoo Finance is the free underlying/index reference feed. It does not provide a dependable complete NSE F&O option chain through yfinance; option premiums/OI still require a timestamped import or manual snapshot.")
     st.subheader("F&O Desk — Futures and Options")
-    st.warning("Research and paper trading only. Quotes entered here are user-supplied unless explicitly labelled as Yahoo Finance data. No live order placement.")
-    futures_tab, chain_tab, strategy_tab, paper_tab, angel_tab, auto_tab = st.tabs(
-        ["Futures", "Option chain & Greeks", "Strategy payoff", "F&O paper book", "Angel One Live Data", "Angel One Auto Paper"])
+    st.warning("Research and contract analysis only. Live order routing is being built and remains locked.")
+    futures_tab, chain_tab, strategy_tab, angel_tab, live_tab = st.tabs(
+        ["Futures", "Option chain & Greeks", "Strategy payoff", "Angel One Live Data", "Live Execution"])
 
-    with auto_tab:
-        st.caption("Angel One quote-backed local paper engine. It requires an active read-only Angel One session; it does not place broker orders. For MegaBull option LTPs, 1,000-scenario ranking and the virtual order monitor, use AI Scenario Lab.")
-        page_auto_fno(load_data, angel_instrument_master, angel_full_quotes)
+    with live_tab:
+        st.caption("Angel One live F&O readiness workspace. It monitors verified market data and broker readiness; live order placement remains locked until all execution and recovery controls pass.")
+        page_auto_fno(load_data, angel_instrument_master, angel_full_quotes, angel_login)
 
     with angel_tab:
         page_angel_live()
@@ -1401,56 +1332,30 @@ def page_fno():
         else:
             st.info("Enter valid values in the strategy legs table to calculate expiry payoff.")
 
-    with paper_tab:
-        st.markdown("#### F&O paper positions")
-        st.caption("Session-only simulation. Download your journal regularly; hosted session data may be lost on restart or sleep.")
-        if "fno_paper" not in st.session_state:
-            st.session_state.fno_paper = []
-        with st.form("fno_paper_form"):
-            p1, p2, p3 = st.columns(3)
-            with p1:
-                paper_symbol = st.text_input("Underlying / symbol", "NIFTY").upper()
-                paper_instrument = st.selectbox("Instrument", ["FUT", "CE", "PE"])
-                paper_side = st.selectbox("Position side", ["BUY", "SELL"])
-            with p2:
-                paper_strike = st.number_input("Strike (options; 0 for futures)", min_value=0.0, value=25000.0)
-                paper_entry = st.number_input("Entry premium / price", min_value=0.0, value=100.0)
-                paper_mark = st.number_input("Current mark", min_value=0.0, value=100.0)
-            with p3:
-                paper_lot = st.number_input("Lot size", min_value=1, value=65)
-                paper_lots = st.number_input("Lots", min_value=1, value=1)
-                paper_expiry = st.text_input("Expiry (optional)", "")
-            save_position = st.form_submit_button("Add F&O paper position")
-        if save_position:
-            if paper_instrument == "FUT" and paper_strike != 0:
-                st.warning("For a futures position, set strike to 0.")
-            else:
-                signed = 1 if paper_side == "BUY" else -1
-                units_p = int(paper_lot * paper_lots)
-                st.session_state.fno_paper.append({
-                    "Symbol": paper_symbol, "Instrument": paper_instrument, "Side": paper_side,
-                    "Strike": paper_strike if paper_instrument != "FUT" else None,
-                    "Expiry": paper_expiry, "Entry": paper_entry, "Mark": paper_mark,
-                    "Lot size": int(paper_lot), "Lots": int(paper_lots),
-                    "Unrealised P&L": (paper_mark - paper_entry) * units_p * signed,
-                })
-                st.success("F&O paper position saved in this session.")
-        if st.session_state.fno_paper:
-            book = pd.DataFrame(st.session_state.fno_paper)
-            st.dataframe(book, use_container_width=True, hide_index=True)
-            st.metric("Total marked P&L", money(float(book["Unrealised P&L"].sum())))
-            st.download_button("Download F&O paper journal", book.to_csv(index=False), "fno_paper_journal.csv", "text/csv")
 
 def page_ai_scenario_lab():
     page_scenario_lab(load_data, research_market_snapshot, research_intraday_behavior,
                       research_market_read, angel_instrument_master, angel_full_quotes)
 
+# Render the selected workspace. Without this dispatch, Streamlit only shows
+# the title/caption above and leaves the rest of the page empty.
+WORKSPACES = {
+    "Dashboard": page_dashboard,
+    "Market Scanner": page_scanner,
+    "F&O Desk": page_fno,
+    "AI Scenario Lab": page_ai_scenario_lab,
+    "Market Research": page_research,
+    "Entry & Exit": page_entry_exit,
+    "Time Machine": page_time_machine,
+    "Risk Manager": page_risk,
+    "Alerts": page_alerts,
+}
 
-
-page_auto_fno(
-    load_data,
-    angel_instrument_master,
-    angel_full_quotes,
-    angel_login,
-    AngelOneStreamManager,
+st.sidebar.title("India Trading Desk")
+selected_workspace = st.sidebar.radio(
+    "Workspace",
+    list(WORKSPACES),
+    index=0,
+    key="main_workspace",
 )
+WORKSPACES[selected_workspace]()

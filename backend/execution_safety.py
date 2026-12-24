@@ -17,17 +17,17 @@ from typing import Optional
 
 ORDER_STATES = {
     "CREATED", "SUBMITTING", "ACKNOWLEDGED", "PARTIALLY_FILLED",
-    "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "UNKNOWN",
+    "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "UNKNOWN", "CLOSED",
 }
-TERMINAL_STATES = {"FILLED", "CANCELLED", "REJECTED"}
+TERMINAL_STATES = {"FILLED", "CANCELLED", "REJECTED", "CLOSED"}
 ALLOWED_TRANSITIONS = {
     "CREATED": {"SUBMITTING", "REJECTED"},
     "SUBMITTING": {"ACKNOWLEDGED", "REJECTED", "UNKNOWN"},
     "ACKNOWLEDGED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "UNKNOWN"},
-    "PARTIALLY_FILLED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "UNKNOWN"},
-    "CANCEL_PENDING": {"CANCELLED", "PARTIALLY_FILLED", "FILLED", "UNKNOWN"},
+    "PARTIALLY_FILLED": {"PARTIALLY_FILLED", "FILLED", "CANCEL_PENDING", "CANCELLED", "REJECTED", "UNKNOWN", "CLOSED"},
+    "CANCEL_PENDING": {"ACKNOWLEDGED", "CANCELLED", "PARTIALLY_FILLED", "FILLED", "UNKNOWN"},
     "UNKNOWN": {"ACKNOWLEDGED", "PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED"},
-    "FILLED": set(), "CANCELLED": set(), "REJECTED": set(),
+    "FILLED": set(), "CANCELLED": set(), "REJECTED": set(), "CLOSED": set(),
 }
 
 
@@ -112,6 +112,25 @@ class ExecutionLedger:
             ).fetchone()
             return not row or row["value"] != "OFF"
 
+    @contextmanager
+    def buy_submission_guard(self):
+        """Serialize the final BUY gate and broker POST against kill-switch updates.
+
+        The SQLite write lock is intentionally held through the network call.
+        A concurrent kill-switch activation waits, so it cannot report itself
+        active while a later BUY POST is still being admitted.
+        """
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT value FROM execution_control WHERE key='kill_switch'"
+            ).fetchone()
+            allowed = bool(row and row["value"] == "OFF")
+            try:
+                yield allowed
+            finally:
+                con.rollback()
+
     def set_kill_switch(self, active: bool, *, reason: str):
         if not isinstance(active, bool) or not str(reason).strip():
             raise ValueError("A boolean state and non-empty reason are required.")
@@ -124,20 +143,24 @@ class ExecutionLedger:
             )
             con.execute(
                 """INSERT INTO order_events(intent_id,from_state,to_state,event_type,detail_json,created_at)
-                   SELECT id,state,state,'KILL_SWITCH',?,? FROM order_intents WHERE state NOT IN ('FILLED','CANCELLED','REJECTED')""",
+                   SELECT id,state,state,'KILL_SWITCH',?,? FROM order_intents WHERE state NOT IN ('FILLED','CANCELLED','REJECTED','CLOSED')""",
                 (_json({"active": active, "reason": reason}), _utc_now()),
             )
             con.commit()
 
     def create_intent(self, *, idempotency_key: str, mode: str, instrument: str,
                       side: str, quantity: int, order_type: str,
-                      limit_price: Optional[float] = None) -> dict:
+                      limit_price: Optional[float] = None,
+                      allow_live: bool = False,
+                      allow_exit_from_partial_fill: bool = False) -> dict:
         values = [idempotency_key, instrument, order_type]
         if any(not isinstance(v, str) or not v.strip() for v in values):
             raise ValueError("Idempotency key, instrument and order type are required.")
         mode, side = str(mode).upper(), str(side).upper()
-        if mode != "PAPER" or side not in {"BUY", "SELL"}:
-            raise ValueError("Only paper intents are permitted; live order intent is disabled.")
+        if mode not in {"PAPER", "LIVE"} or side not in {"BUY", "SELL"}:
+            raise ValueError("Order mode or side is invalid.")
+        if mode == "LIVE" and allow_live is not True:
+            raise ValueError("Live order intent requires the explicit live-execution gate.")
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
             raise ValueError("Quantity must be a positive integer.")
         if limit_price is not None and (isinstance(limit_price, bool) or not isinstance(limit_price, (int, float)) or limit_price <= 0):
@@ -173,10 +196,24 @@ class ExecutionLedger:
             switch = con.execute(
                 "SELECT value FROM execution_control WHERE key='kill_switch'"
             ).fetchone()
-            if not switch or switch["value"] != "OFF":
-                raise RuntimeError("Persistent kill switch is ON; order intent creation is blocked.")
-            if con.execute("SELECT 1 FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') LIMIT 1").fetchone():
-                raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
+            if side == "BUY" and (not switch or switch["value"] != "OFF"):
+                raise RuntimeError("Persistent kill switch is ON; new BUY intent creation is blocked.")
+            unresolved = con.execute(
+                "SELECT * FROM order_intents WHERE state IN ('CREATED','SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
+            ).fetchall()
+            if unresolved:
+                partial_exit_sources = (
+                    side == "SELL"
+                    and allow_exit_from_partial_fill is True
+                    and all(
+                        row["state"] == "PARTIALLY_FILLED"
+                        and row["side"] == "BUY"
+                        and row["instrument"].strip().upper() == instrument.strip().upper()
+                        for row in unresolved
+                    )
+                )
+                if not partial_exit_sources:
+                    raise RuntimeError("An unresolved or open order exists; reconcile it before creating another intent.")
             cur = con.execute(
                 """INSERT INTO order_intents
                    (idempotency_key,mode,instrument,side,quantity,order_type,limit_price,state,created_at,updated_at)
@@ -250,7 +287,7 @@ class ExecutionLedger:
     def unresolved_orders(self) -> list[dict]:
         with self._connection() as con:
             rows = con.execute(
-                "SELECT * FROM order_intents WHERE state IN ('SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
+                "SELECT * FROM order_intents WHERE state IN ('CREATED','SUBMITTING','UNKNOWN','ACKNOWLEDGED','PARTIALLY_FILLED','CANCEL_PENDING') ORDER BY id"
             ).fetchall()
             return [dict(row) for row in rows]
 
