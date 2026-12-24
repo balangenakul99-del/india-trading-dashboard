@@ -1049,6 +1049,11 @@ def page_angel_live():
             expiry_values = sorted(subset["expiry_dt"].dropna().dt.date.unique().tolist())
             if expiry_values:
                 expiry = st.selectbox("Expiry", expiry_values, key="angel_chain_expiry")
+                current_chain_scope = (str(underlying), expiry.isoformat())
+                if st.session_state.get("angel_last_chain_scope") != current_chain_scope:
+                    st.session_state.pop("angel_last_chain", None)
+                    st.session_state.pop("angel_last_chain_raw", None)
+                    st.session_state.pop("angel_last_chain_scope", None)
                 expiry_contracts = subset[subset["expiry_dt"].dt.date == expiry].copy()
                 strikes = sorted(expiry_contracts["strike_num"].dropna().unique().tolist())
                 if strikes:
@@ -1108,6 +1113,7 @@ def page_angel_live():
                                 })
                                 st.session_state["angel_last_chain"] = display
                                 st.session_state["angel_last_chain_raw"] = joined
+                                st.session_state["angel_last_chain_scope"] = current_chain_scope
                         except Exception as exc:
                             st.error(f"Option-chain snapshot failed: {exc}")
                     if "angel_last_chain" in st.session_state:
